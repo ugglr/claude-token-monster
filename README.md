@@ -34,7 +34,7 @@ Or by name: `/token-monster slime green`, `/token-monster diet`, `/token-monster
 - **Chewing:** how fast tokens stream right now, colored by tool.
 - **On fire:** tool calls landing back to back. Three or more end the turn in a K.O.
 - **Gagging:** one tool result over 20k tokens. Its color goes sickly with a green tinge, it clutches its throat and coughs, and the readout names the call (and, for the main conversation, points you at the diet, `d`).
-- **Fed up:** the same tool call (the same tool with the same input) failed twice in a row, with no success between. A call that never ran (refused, or denied by a hook) does not count. It crosses its arms under a throbbing anger mark for a few seconds. It only shows; Claude is never told.
+- **Fed up:** the same tool call (the same tool with the same input) failed twice in a row, with no success between. A refused call (by you, a rule or a hook) does not count. It crosses its arms under a throbbing anger mark for a few seconds. It only shows; Claude is never told.
 - **Super mode:** subagents running. Each one shows up as a little helper that feeds it. With the rate pegged too, it goes into a full frenzy.
 - **Calling you:** Claude is waiting on you, at a permission dialog or a question. It waves both hands and hops, a ! blinks beside its head, and the readout names the call (or says how many wait); with sound on, one soft chime. It stops once the call runs or is refused.
 - **Cold leftovers:** a frosted bowl with a snowflake beside it. The prompt cache has expired, so the readout says how many tokens your next prompt re-reads uncached. While it is still warm and Claude is idle, the readout says for how long, where the line has room.
@@ -52,7 +52,7 @@ Mods are not sandboxed, so read the code before you install any mod. This one re
 
 - the model's response stream (text, thinking, tool arguments), your prompts and each tool result, for the main conversation and subagents, measured for length and not kept
 - when the prompt cache expires and how many tokens a cold one re-reads, as Claude Code reports them (cleared on `/clear`, `/compact` and resume)
-- every argument of each tool call, to tell calls apart (a failed call is remembered as a short hash), and when each call starts to run
+- every argument of each tool call, to tell calls apart (a failed call is remembered as a short hash), and when each call is checked for permission and starts to run
 - each tool call's name and its file path, description, command, URL, search pattern or prompt, shown in the readout and the diet
 - the status line's context, limit and cost figures, and the `/context` breakdown with the auto-compact point (a local estimate, no request)
 - the running subagents, and the `COLORTERM` variable to pick colors

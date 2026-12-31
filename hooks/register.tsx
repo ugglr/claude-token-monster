@@ -785,6 +785,13 @@ export const register: Register = on => {
     return done
   })
 
+  // Whether a call may run is being decided: refused, it ends without running.
+  on('tool.check', ($, e, next) => {
+    if (e.tool_use_id !== undefined) calls.check(e.tool_use_id)
+
+    return next(e)
+  })
+
   // The call is allowed and about to run: nobody waits on the person for it any more.
   on('tool.run', async ($, e, next) => {
     calls.run(e.tool_use_id)

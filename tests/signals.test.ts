@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
+import * as calls from '../hooks/calls'
 import { choke, createScene, fedUp, lively, paint, step, wait } from '../hooks/paint'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
@@ -407,12 +408,27 @@ test('fed up, it crosses its arms under a throbbing anger mark, then lets it go'
   }
 })
 
-test('a call that errors without running is no failure: twice, it is not fed up', async ($, on) => {
+test('a refused call is no failure: refused twice, it is not fed up', async ($, on) => {
   engine(on)
   const ui = await pane($, 'desktop')
 
   for (let i = 0; i < 2; i++) await (await hold($, { tool: 'Bash', command: 'refused rm -rf build' }))()
   expect(await ui.find(text(/failed again/))).toBeUndefined()
+})
+
+test('a call that errors before the permission check failed; one refused at it neither counts nor clears', () => {
+  // An Edit whose text is not in the file never reaches the check.
+  const edit = (id: string, isRefused = false) => {
+    calls.start(id, { tool: 'Edit', label: 'Edit a.ts', input: { file_path: 'a.ts', old_string: 'gone' }, loop: '' })
+    if (isRefused) calls.check(id)
+
+    return calls.end(id, { isError: true })
+  }
+
+  calls.reset()
+  expect(edit('1')).toBe(false)
+  expect(edit('2', true)).toBe(false)
+  expect(edit('3')).toBe(true)
 })
 
 test('any success between two failures resets it, in its own loop only', async ($, on) => {

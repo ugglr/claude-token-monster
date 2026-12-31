@@ -1,10 +1,10 @@
 // The tool calls in flight, who waits on the person, and each loop's last failure.
 // Plain data: register.tsx tells it what happened and shows what it says.
 
-// Its loop is '' for the main one, else the subagent's id. A call starts, may be
-// asked about, runs once allowed, and ends.
+// Its loop is '' for the main one, else the subagent's id. A call starts, is checked for
+// permission, may be asked about, runs once allowed, and ends.
 export type Call = { tool: string; label: string; input: Record<string, unknown>; loop: string }
-const calls = new Map<string, Call & { state: 'started' | 'asked' | 'ran' }>()
+const calls = new Map<string, Call & { state: 'started' | 'asked' | 'ran'; isChecked: boolean }>()
 // The last call that failed in each loop: the same one failing again, with no success
 // between, makes it fed up.
 const failed = new Map<string, string>()
@@ -24,7 +24,13 @@ const identity = ({ tool, input }: Call) => {
   return h.toString(36)
 }
 
-export const start = (id: string, call: Call) => void calls.set(id, { ...call, state: 'started' })
+export const start = (id: string, call: Call) => void calls.set(id, { ...call, state: 'started', isChecked: false })
+
+// Its permission is being decided. A call with a bad input fails before this.
+export const check = (id: string) => {
+  const call = calls.get(id)
+  if (call !== undefined) call.isChecked = true
+}
 
 // A dialog carries no call id: it goes to the call in flight in its loop, not yet
 // asked about, with the same tool and arguments.
@@ -40,12 +46,13 @@ export const run = (id: string) => {
   if (call !== undefined) call.state = 'ran'
 }
 
-// It ended: true when it ran and failed just as its loop's last failure did. A hook's
-// deny, or a call that never ran (refused), neither counts as a failure nor clears one.
+// It ended: true when it failed just as its loop's last failure did. A refusal (checked
+// and never run, or a hook's deny) neither counts as a failure nor clears one.
 export const end = (id: string, result?: { isError?: boolean; deny?: unknown }) => {
   const call = calls.get(id)
   calls.delete(id)
-  if (call?.state !== 'ran' || result === undefined || result.deny !== undefined) return false
+  if (call === undefined || result === undefined || result.deny !== undefined) return false
+  if (call.isChecked && call.state !== 'ran') return false
   if (result.isError !== true) {
     failed.delete(call.loop)
     return false
