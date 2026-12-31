@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
-import { call, done, hold, holding, pane, run } from './harness'
+import { asking, call, done, hold, holding, pane, run } from './harness'
 
 // The world beneath the monster with a speaker in it: every clip asked for is recorded.
 const world = (on: On, stored: Record<string, unknown> = {}) => {
@@ -36,6 +36,7 @@ const world = (on: On, stored: Record<string, unknown> = {}) => {
   on('turn.complete', () => ({ text: '' }))
   on('prompt.edit', (_, e) => ({ text: e.text, cursor: e.cursor }))
   on('classic.PermissionRequest', () => ({}))
+  on('tool.check', (_, e) => asking(e))
   on('tool.call', async (_, e) => {
     const input = e as unknown as { file_path?: string }
 

@@ -3,42 +3,40 @@ import { expect, mock, test } from 'claude-code/testing'
 import { choke, createScene, fedUp, lively, paint, step, wait } from '../hooks/paint'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
-import { call, done, hold, holding, ids, pane, text } from './harness'
+import { asking, call, done, hold, holding, pane, text } from './harness'
 
 // The four signals: it calls you, its cache goes cold, it chokes, it is fed up.
 
-// What the engine answers the model when the person refuses a call at its dialog.
-const REFUSAL = "The user doesn't want to proceed with this tool use. The tool use was rejected."
-
 // Whether missing.ts turned up.
 let found = false
+// The prompt cache as the engine reports it just now.
+let promptCache: { isWarm: boolean; ttl: '5m' | '1h'; expiresAt?: number; recacheTokens?: number } | undefined
 
 const engine = (on: On) => {
-  on('turn.step', async function* (_: unknown, e: { turnId: string }) {
-    if (delay > 0) await clock.advance(delay)
-    yield { kind: 'stop', stopReason: 'end_turn', usage: { ...usage, model: 'm' } }
-
-    return { turnId: e.turnId, index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: { ...usage, model: 'm' } }
-  } as never)
+  promptCache = undefined
   on('classic.PermissionRequest', () => ({}))
   on('classic.SessionStart', () => ({}))
-  on('agent.spawn', () => ({ model: 'm' }) as never)
-  on('ui.render', { component: 'ToolProgress' }, () => ({ type: 'Text', props: {}, children: [''] }) as never)
   on('session.measure', (_, e) => ({ changed: e.changed }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: [], promptCache } }) as never)
   on('ui.blit', () => ({ value: {} }))
   on('agent.list', () => ({ value: [] }) as never)
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
-  // huge.json is 25k tokens; missing.ts fails until it is `found`; the person refuses
-  // a `refused` command, a deny rule a `ruled` one, and a hook a `blocked` one.
+  // A `refused` command is refused at the permission step (the dialog or a rule), so it
+  // never runs.
+  on('tool.check', async (_, e) => {
+    const answer = await asking(e)
+
+    return String((e.input as { command?: string }).command).startsWith('refused') ? ({ decision: 'deny', reason: "touch in '/x' needs approval" } as never) : answer
+  })
+  // huge.json is 25k tokens; missing.ts fails until it is `found`; a hook denies a
+  // `blocked` command.
   on('tool.call', async (_, e) => {
     const args = e as unknown as Record<string, unknown>
 
     await holding(e)
 
     if (String(args.command).startsWith('blocked')) return { deny: 'a hook said no' } as never
-    if (String(args.command).startsWith('ruled')) return { result: {}, text: 'Permission to use Bash with command ruled out has been denied.', isError: true } as never
-    if (String(args.command).startsWith('refused')) return { result: {}, text: `${REFUSAL} STOP what you are doing.`, isError: true } as never
 
     return { result: {}, text: 'x'.repeat(String(args.file_path).endsWith('huge.json') ? 100_000 : 400), isError: args.file_path === 'missing.ts' && !found } as never
   })
@@ -52,31 +50,16 @@ let clock: ReturnType<typeof mock.clock>
 
 const fed = { percent: 30, fill: 30, tokens: 1, window: 1, ate: 0, fedAt: 0, burpAt: null, known: true, compactAt: null }
 
-test('the first sign an approved call runs ends the wait, long before it finishes', async ($, on) => {
+test('an approved call stops the wait as it starts to run, long before it finishes', async ($, on) => {
   engine(on)
   const ui = await pane($, 'desktop')
-  const build = await hold($, { tool: 'Bash', command: 'npm run build' })
+  const query = await hold($, { tool: 'mcp__lab__query' })
 
-  // A long command draws its run-in-background hint once it runs.
-  await $.ui.mount({
-    plugin: 'token-monster',
-    surface: 'terminal',
-    component: 'ToolProgress',
-    requestId: ids.get('npm run build')!,
-    props: { tool_use_id: ids.get('npm run build')!, kind: 'background_hint', hint: '(ctrl+b to run in background)' },
-  } as never)
-  await clock.advance(1)
+  expect(await ui.find(text('> waiting for you: mcp__lab__query'))).toBeDefined()
+  await query.approve()
   expect(await ui.find(text(/waiting/))).toBeUndefined()
 
-  // An approved subagent is spawned.
-  const helper = await hold($, { tool: 'Agent', description: 'help', prompt: 'help me', subagent_type: 'general-purpose' })
-
-  expect(await ui.find(text('> waiting for you: Agent help'))).toBeDefined()
-  await $.agent.spawn({ tool_use_id: ids.get('Agent')!, prompt: 'help me', description: 'help', subagentType: 'general-purpose' } as never)
-  expect(await ui.find(text(/waiting/))).toBeUndefined()
-
-  await build()
-  await helper()
+  await query()
 })
 
 test('waits go by call, not label; with more than one waiting the readout counts them', async ($, on) => {
@@ -99,14 +82,16 @@ test('waits go by call, not label; with more than one waiting the readout counts
   expect(await ui.find(text(/waiting/))).toBeUndefined()
 })
 
-test('a question is a wait for its whole run', async ($, on) => {
+test('a question is a wait from its dialog until it is answered', async ($, on) => {
   engine(on)
   const ui = await pane($, 'desktop')
-  const question = await hold($, { tool: 'AskUserQuestion', questions: [{ question: 'Which?' }] }, false)
+  const question = await hold($, { tool: 'AskUserQuestion', questions: [{ question: 'Which?' }] })
 
   expect(await ui.find(text('> waiting for you: AskUserQuestion'))).toBeDefined()
-  await question()
+  // It runs once answered.
+  await question.approve()
   expect(await ui.find(text(/waiting/))).toBeUndefined()
+  await question()
 })
 
 test("a subagent's dialog outlasts the main turn and a prompt, and ends with its own call", async ($, on) => {
@@ -160,92 +145,135 @@ test('calling, it waves both hands, hops, and a ! blinks beside its head, at eve
   }
 })
 
-// What the next response reports: its prompt, read from the cache or not, and how
-// long it takes to come back, in ms.
-let delay = 0
-let usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+const MINUTE = 60_000
 
-// A main loop response, then the clock and the context checked, as each turn's end does.
-const respond = async ($: Engine, read: number, written: number) => {
-  usage = { input_tokens: 2000, output_tokens: 1000, cache_read_input_tokens: read, cache_creation_input_tokens: written }
-  const stream = $.turn.step({ turnId: 't1', index: 0, model: 'm', messageCount: 1 })
-
-  for await (const _ of stream) {
-  }
-  await stream.result
+// The engine's figures for a cache expiring `ms` from now.
+const cacheFor = (ms: number, tokens = 120_000) => {
+  promptCache = { isWarm: true, ttl: ms > 5 * MINUTE ? '1h' : '5m', expiresAt: clock.now() + ms, recacheTokens: tokens }
 }
 
-const measure = ($: Engine) => $.session.measure({ context: { tokens: 60_000, window: 200_000, percent: 30 }, rateLimits: [], changed: ['context'] })
+// The engine measures: the context, and the prompt cache moved.
+const measure = ($: Engine) =>
+  $.session.measure({ context: { tokens: 60_000, window: 200_000, percent: 30 }, rateLimits: [], changed: ['context', 'promptCache'], promptCache } as never)
 
-test('five minutes after the last response the cache is cold, and the readout says what the next prompt re-reads', async ($, on) => {
+const cached = async ($: Engine, ms = 5 * MINUTE) => {
+  cacheFor(ms)
+  await measure($)
+}
+
+test('the bowl shows the moment the cache expires, and the readout says what the next prompt re-reads', async ($, on) => {
   const clock = engine(on)
   const ui = await pane($, 'desktop')
 
-  await respond($, 100_000, 17_000)
-  await clock.advance(4 * 60_000)
-  await measure($)
-  expect(await ui.find(text(/cold cache/))).toBeUndefined()
-
-  await clock.advance(2 * 60_000)
-  await measure($)
-  expect(await ui.find(text('cold cache: next prompt re-reads ~120k uncached'))).toBeDefined()
-
-  await respond($, 0, 120_000)
-  expect(await ui.find(text(/cold cache/))).toBeUndefined()
-})
-
-test('a response after a long gap that still read its prompt from the cache makes it an hour', async ($, on) => {
-  const clock = engine(on)
-  const ui = await pane($, 'desktop')
-
-  // After seven minutes, written afresh: still five minutes.
-  await respond($, 100_000, 17_000)
-  await clock.advance(7 * 60_000)
-  await respond($, 0, 117_000)
-  await clock.advance(6 * 60_000)
-  await measure($)
-  expect(await ui.find(text(/cold cache/))).toBeDefined()
-
-  // After six, read from the cache: an hour from then on.
-  await respond($, 117_000, 0)
-  await clock.advance(30 * 60_000)
-  await measure($)
-  expect(await ui.find(text(/cold cache/))).toBeUndefined()
-
-  await clock.advance(31 * 60_000)
-  await measure($)
-  expect(await ui.find(text(/cold cache/))).toBeDefined()
-})
-
-test('the bowl shows the moment the cache lapses, counted from when the request was sent', async ($, on) => {
-  engine(on)
-  const ui = await pane($, 'desktop')
-
-  // The answer takes a minute to come back: the cache lapses five minutes after the send.
-  delay = 60_000
-  await respond($, 100_000, 17_000)
-  delay = 0
-  await clock.advance(4 * 60_000 - 1000)
+  await cached($)
+  await clock.advance(5 * MINUTE - 1000)
   expect(await ui.find(text(/cold cache/))).toBeUndefined()
 
   // No measurement in between: its own timer wakes the readout.
   await clock.advance(2000)
+  expect(await ui.find(text('cold cache: next prompt re-reads ~120k uncached'))).toBeDefined()
+
+  await cached($)
+  expect(await ui.find(text(/cold cache/))).toBeUndefined()
+})
+
+test('a one-hour cache is not cold at 30 minutes, and is at its expiry', async ($, on) => {
+  const clock = engine(on)
+  const ui = await pane($, 'desktop')
+
+  await cached($, 60 * MINUTE)
+  await clock.advance(30 * MINUTE)
+  expect(await ui.find(text(/cold cache/))).toBeUndefined()
+
+  await clock.advance(30 * MINUTE + 1000)
   expect(await ui.find(text(/cold cache/))).toBeDefined()
 })
 
+test('an expiry another request moved later does not show the bowl at the old time', async ($, on) => {
+  const clock = engine(on)
+  const ui = await pane($, 'desktop')
+
+  await cached($)
+  // A request with nothing measured: only $.session.usage() knows.
+  cacheFor(10 * MINUTE)
+  await clock.advance(6 * MINUTE)
+  expect(await ui.find(text(/cold cache/))).toBeUndefined()
+
+  await clock.advance(5 * MINUTE)
+  expect(await ui.find(text(/cold cache/))).toBeDefined()
+})
+
+test('with no size to re-read, or no expiry, there is nothing to go cold', async ($, on) => {
+  const clock = engine(on)
+  const ui = await pane($, 'desktop')
+
+  await cached($)
+  await clock.advance(6 * MINUTE)
+  expect(await ui.find(text(/cold cache/))).toBeDefined()
+
+  await cached($)
+  promptCache = { isWarm: false, ttl: '5m', expiresAt: clock.now() + MINUTE }
+  await measure($)
+  await clock.advance(6 * MINUTE)
+  expect(await ui.find(text(/cold cache/))).toBeUndefined()
+
+  await cached($)
+  promptCache = { isWarm: false, ttl: '5m', recacheTokens: 5 }
+  await measure($)
+  await clock.advance(6 * MINUTE)
+  expect(await ui.find(text(/cold cache/))).toBeUndefined()
+})
+
+test('a session starting reads the cache it already has', async ($, on) => {
+  const clock = engine(on)
+
+  mock.env(on, {})
+  mock.store(on)
+  on('session.start', () => ({ cwd: '/' }))
+  on('command.register', () => ({ value: {} }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.close', () => ({ value: {} }) as never)
+  cacheFor(5 * MINUTE)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true } as never)
+
+  const ui = await pane($, 'desktop')
+
+  await clock.advance(6 * MINUTE)
+  expect(await ui.find(text(/cold cache/))).toBeDefined()
+})
+
+test('idle and warm, the readout says how long the cache has left, if the line fits', async ($, on) => {
+  const clock = engine(on)
+  const ui = await pane($, 'desktop')
+
+  await cached($, 57 * MINUTE - 30_000)
+  expect(await ui.find(text('fed 0m ago, cache warm 57m'))).toBeDefined()
+  await ui.unmount()
+
+  const narrow = await pane($, 'desktop', { bodyColumns: 20 })
+
+  expect(await narrow.find(text('fed 0m ago'))).toBeDefined()
+  expect(await narrow.find(text(/cache warm/))).toBeUndefined()
+  await narrow.unmount()
+
+  // Cold, the line is the warning.
+  await clock.advance(58 * MINUTE)
+  expect(await (await pane($, 'desktop')).find(text(/cache warm/))).toBeUndefined()
+})
+
 test('/clear and /compact leave nothing cached to go cold', async ($, on) => {
-  engine(on)
+  const clock = engine(on)
   on('session.compact', () => ({ messages: [{ role: 'user', text: 'summary', toolUses: [] }] }))
   const ui = await pane($, 'desktop')
 
-  await respond($, 100_000, 17_000)
-  await clock.advance(6 * 60_000)
+  await cached($)
+  await clock.advance(6 * MINUTE)
   expect(await ui.find(text(/cold cache/))).toBeDefined()
   await $.classic.SessionStart({ source: 'clear' } as never)
   expect(await ui.find(text(/cold cache/))).toBeUndefined()
 
-  await respond($, 100_000, 17_000)
-  await clock.advance(6 * 60_000)
+  await cached($)
+  await clock.advance(6 * MINUTE)
   expect(await ui.find(text(/cold cache/))).toBeDefined()
   await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'long story', toolUses: [] }] })
   expect(await ui.find(text(/cold cache/))).toBeUndefined()
@@ -257,14 +285,14 @@ test('cold, a frosted bowl of leftovers sits beside it, at every size; busy, it 
 
     s.belly = fed
     s.at = 10 * 60_000
-    s.cache = { at: 0, tokens: 120_000, ttl: 5 * 60_000 }
+    s.cache = { expiresAt: 5 * 60_000, tokens: 120_000 }
     for (let i = 0; i < 20; i++) step(s, width, height)
     expect(paint(s, width, height).includes(0x5b8bd6)).toBe(true)
 
-    s.cache.at = 8 * 60_000
+    s.cache.expiresAt = 13 * 60_000
     expect(paint(s, width, height).includes(0x5b8bd6)).toBe(false)
 
-    s.cache.at = 0
+    s.cache.expiresAt = 5 * 60_000
     s.busy = true
     expect(paint(s, width, height).includes(0x5b8bd6)).toBe(false)
   }
@@ -344,7 +372,7 @@ test('fed up, it crosses its arms under a throbbing anger mark, then lets it go'
   }
 })
 
-test('a refusal is no failure: refused twice, it is not fed up', async ($, on) => {
+test('a call that errors without running is no failure: twice, it is not fed up', async ($, on) => {
   engine(on)
   const ui = await pane($, 'desktop')
 
@@ -379,7 +407,7 @@ test('/clear forgets the last failure', async ($, on) => {
   expect(await ui.find(text(/failed again/))).toBeUndefined()
 })
 
-test('an approved call failing twice is fed up, whether or not it showed it ran', async ($, on) => {
+test('a call approved at its dialog and failing, twice, is fed up', async ($, on) => {
   engine(on)
   const ui = await pane($, 'desktop')
 
@@ -416,47 +444,13 @@ test('/clear ends every wait', async ($, on) => {
   await pending()
 })
 
-test('a response that reads nothing from the cache sets it back to 5 minutes', async ($, on) => {
-  engine(on)
-  const ui = await pane($, 'desktop')
-
-  await respond($, 100_000, 17_000)
-  await clock.advance(7 * 60_000)
-  await respond($, 117_000, 0)
-  // An hour now; then a miss, a new model say.
-  await respond($, 0, 117_000)
-  await clock.advance(6 * 60_000)
-  expect(await ui.find(text(/cold cache/))).toBeDefined()
-})
-
-test('a deny rule is no failure either', async ($, on) => {
-  engine(on)
-  const ui = await pane($, 'desktop')
-
-  for (let i = 0; i < 2; i++) await call($, { tool: 'Bash', command: 'ruled out' })
-  expect(await ui.find(text(/failed again/))).toBeUndefined()
-})
-
-test('an hour cache drops back to 5 minutes when a response reads under half its prompt from it', async ($, on) => {
-  engine(on)
-  const ui = await pane($, 'desktop')
-
-  await respond($, 100_000, 17_000)
-  await clock.advance(7 * 60_000)
-  await respond($, 117_000, 0)
-  // It lapsed, all but the tools and system prompt it shares with the last.
-  await respond($, 40_000, 77_000)
-  await clock.advance(6 * 60_000)
-  expect(await ui.find(text(/cold cache/))).toBeDefined()
-})
-
 test('resuming another conversation starts its waits, failures and cache over', async ($, on) => {
   engine(on)
   const ui = await pane($, 'desktop')
   const pending = await hold($, { tool: 'Bash', command: 'npm test' })
 
   await call($, { tool: 'Bash', file_path: 'missing.ts' })
-  await respond($, 100_000, 17_000)
+  await cached($)
   await clock.advance(6 * 60_000)
   await $.classic.SessionStart({ source: 'resume' } as never)
   expect(await ui.find(text(/waiting/))).toBeUndefined()

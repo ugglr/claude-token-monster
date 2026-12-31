@@ -243,7 +243,7 @@ const fedUp = (s) => {
   s.fedUpAt = s.tick;
   s.activeAt = s.tick;
 };
-const cold = (s) => !s.busy && s.cache !== null && s.at - s.cache.at > s.cache.ttl;
+const cold = (s) => !s.busy && s.cache !== null && s.at >= s.cache.expiresAt;
 const wait = (s, isWaiting) => {
   if (isWaiting && !s.waiting) s.waitAt = s.tick;
   s.waiting = isWaiting;

@@ -11,12 +11,37 @@ import { call, done, pane, text } from './harness'
 const session = (on: On, saved: Record<string, unknown> = {}) => {
   const store = new Map(Object.entries(saved))
 
-  on('store.get', (_, e) => ({ value: store.get(e.key) }) as never)
-  on('store.set', (_, e) => {
-    store.set(e.key, e.value)
+  // `meanwhile.read` runs once, after the next read of the total and before its answer
+  // lands; `meanwhile.written` once, after its next write. Each of `meanwhile.others`
+  // is another session's total, written just ahead of a write, which so misses.
+  const meanwhile: { read?: () => unknown; written?: () => unknown; others: number[] } = { others: [] }
+  const during = async (when: 'read' | 'written') => {
+    const other = meanwhile[when]
 
-    return { value: undefined } as never
+    meanwhile[when] = undefined
+    await other?.()
+  }
+
+  // Registered ahead of the store they watch, whose versions only it can give.
+  on('store.get', { key: 'xp' }, async (_, e, next) => {
+    const read = await next(e)
+
+    await during('read')
+
+    return read
   })
+  on('store.set', { key: 'xp' }, async (_, e, next) => {
+    const other = meanwhile.others.shift()
+    const done = (await next(other === undefined ? e : { ...e, value: other })) as unknown as { value?: { isSet: boolean; version: number } }
+
+    store.set(e.key, other ?? e.value)
+    if (other !== undefined) return { value: done.value && { ...done.value, isSet: false } } as never
+
+    await during('written')
+
+    return done as never
+  })
+  mock.store(on, saved)
   mock.env(on, { COLORTERM: 'truecolor' })
   on('session.measure', (_, e) => ({ changed: e.changed }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: [] } }) as never)
@@ -30,7 +55,7 @@ const session = (on: On, saved: Record<string, unknown> = {}) => {
   on('turn.complete', () => ({ text: '' }))
   on('tool.call', () => ({ result: {}, text: 'x'.repeat(400) }) as never)
 
-  return { clock: mock.clock(on), store }
+  return { clock: mock.clock(on), store, meanwhile }
 }
 
 const start = ($: Engine) => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
@@ -59,7 +84,7 @@ test('the level curve: quick at first, then slower', () => {
 })
 
 test('what it eats is banked in the store at the end of each turn, and every 30 seconds in a long one', async ($, on) => {
-  const { clock, store } = session(on, { xp: 1000 })
+  const { clock, store, meanwhile } = session(on, { xp: 1000 })
 
   await start($)
   await $.turn.start({ text: 'go', turnId: 't1' })
@@ -75,7 +100,7 @@ test('what it eats is banked in the store at the end of each turn, and every 30 
   expect(store.get('xp')).toBe(1300)
 
   // Another session banked meanwhile: its tokens are kept, not overwritten.
-  store.set('xp', 5000)
+  meanwhile.others = [5000]
   await call($, { tool: 'Read', file_path: 'd.ts' })
   await clock.advance(30_000)
   expect(store.get('xp')).toBe(5100)
@@ -86,6 +111,52 @@ test('what it eats is banked in the store at the end of each turn, and every 30 
   expect(store.get('xp')).toBe(5200)
   await clock.advance(30_000)
   expect(store.get('xp')).toBe(5200)
+})
+
+// A meal of 100 tokens and the turn's end that banks it.
+const meal = async ($: Engine) => {
+  await call($, { tool: 'Read', file_path: 'a.ts' })
+  await $.turn.complete({ ...done, turnId: 't1' })
+}
+
+test('two banks that overlap lose nothing', async ($, on) => {
+  const { store, meanwhile } = session(on, { xp: 1000 })
+
+  await start($)
+  meanwhile.read = () => meal($)
+  await meal($)
+  expect(store.get('xp')).toBe(1200)
+})
+
+test('another session writing between the read and the write loses nothing', async ($, on) => {
+  const { store, meanwhile } = session(on, { xp: 1000 })
+
+  await start($)
+  meanwhile.others = [5000]
+  await meal($)
+  expect(store.get('xp')).toBe(5100)
+})
+
+test('a bank that finishes late never takes the level down', async ($, on) => {
+  const { meanwhile } = session(on, { xp: xpFor(2) - 200 })
+
+  await start($)
+  meanwhile.written = () => meal($)
+  await meal($)
+  expect(await (await pane($)).find({ type: 'Box', text: /^Lv 2 / })).toBeDefined()
+})
+
+test('a bank beaten five times keeps its tokens for the next', async ($, on) => {
+  const { store, meanwhile } = session(on, { xp: 1000 })
+
+  await start($)
+  meanwhile.others = [1001, 1002, 1003, 1004, 1005]
+  await meal($)
+  expect(meanwhile.others).toEqual([])
+  expect(store.get('xp')).toBe(1005)
+
+  await $.turn.complete({ ...done, turnId: 't1' })
+  expect(store.get('xp')).toBe(1105)
 })
 
 test('the readout shows the level and the way to the next', async ($, on) => {

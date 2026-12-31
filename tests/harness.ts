@@ -28,9 +28,11 @@ export const call = ($: Engine, input: Record<string, unknown>) => ($.tool as un
 // A main turn that finished normally.
 export const done = { answer: '', durationMs: 1, isAborted: false, reason: 'answer' as const }
 
-// Calls a test holds in flight, by command, file or tool: whether a permission dialog
-// opens for them first, a gate to let them go, and a mark once they are under way.
-const held = new Map<string, { isAsked: boolean; gate: Promise<void>; reached: () => void }>()
+// Calls a test holds, by command, file or tool: whether a permission dialog opens for
+// them, the person's answer, a gate to let them finish, and marks once each is under way.
+type Held = { isAsked: boolean; answer: Promise<void>; gate: Promise<void>; reached: () => void; ran: () => void }
+
+const held = new Map<string, Held>()
 // Each held call's id, as the engine gave it, by command, file or tool.
 export const ids = new Map<string, string>()
 // The engine the held calls raise their dialogs on.
@@ -38,38 +40,65 @@ let world: Engine
 
 const key = (input: Record<string, unknown>) => String(input.command ?? input.file_path ?? input.tool)
 
-// For the test's own tool.call: a call the test holds opens its dialog, if asked, and
-// waits there until let go.
-export const holding = async (e: unknown) => {
-  const { tool, tool_use_id, agentId, ...args } = e as Record<string, unknown> & { tool: string; tool_use_id: string; agentId?: string }
-  const hold = held.get(key({ tool, ...args }))
+// For the test's own tool.check, where the engine asks the person, before tool.run: a
+// held call opens its dialog, if asked, and waits there for the answer.
+export const asking = async (e: unknown) => {
+  const { tool, input, tool_use_id, agentId } = e as { tool: string; input: Record<string, unknown>; tool_use_id: string; agentId?: string }
+  const hold = held.get(key({ tool, ...input }))
 
-  if (hold === undefined) return
+  if (hold !== undefined) {
+    ids.set(key({ tool, ...input }), tool_use_id)
+    if (hold.isAsked) await world.classic.PermissionRequest({ tool_name: tool, tool_input: input, agent_id: agentId } as never)
+    hold.reached()
+    if (hold.isAsked) await hold.answer
+  }
 
-  ids.set(key({ tool, ...args }), tool_use_id)
-  if (hold.isAsked) await world.classic.PermissionRequest({ tool_name: tool, tool_input: args, agent_id: agentId } as never)
-  hold.reached()
-  await hold.gate
+  return { decision: 'allow' as const }
 }
 
-// Starts `input` and holds it in flight, a dialog open for it unless `isAsked` is false;
-// resolves to a function that lets it go and waits for it to end.
+// For the test's own tool.call, the tool itself, reached once tool.run passed: a held
+// call runs until let go.
+export const holding = async (e: unknown) => {
+  const hold = held.get(key(e as Record<string, unknown>))
+
+  hold?.ran()
+  await hold?.gate
+}
+
+const latch = () => {
+  let open = () => {}
+  const shut = new Promise<void>(resolve => (open = resolve))
+
+  return [shut, open] as const
+}
+
+// Starts `input` and holds it, a dialog open for it unless `isAsked` is false; resolves
+// to a function that answers yes, lets it finish and waits for that. Its `approve`
+// only answers, and resolves with the call running.
 export const hold = async ($: Engine, input: Record<string, unknown>, isAsked = true) => {
-  let go = () => {}
-  let there = () => {}
-  const gate = new Promise<void>(resolve => (go = resolve))
-  const reached = new Promise<void>(resolve => (there = resolve))
+  const [answer, approve] = latch()
+  const [gate, finish] = latch()
+  const [reached, there] = latch()
+  const [ran, running] = latch()
 
   world = $
-  held.set(key(input), { isAsked, gate, reached: there })
+  held.set(key(input), { isAsked, answer, gate, reached: there, ran: running })
 
-  const running = call($, input)
+  const done = call($, input)
 
   await reached
 
-  return async () => {
-    go()
-    await running
+  const release = async () => {
+    approve()
+    finish()
+    await done
     held.delete(key(input))
   }
+
+  return Object.assign(release, {
+    approve: async () => {
+      approve()
+      await ran
+    },
+  })
 }

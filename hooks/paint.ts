@@ -419,8 +419,8 @@ export const fedUp = (s: Scene) => {
   s.activeAt = s.tick
 }
 
-// The prompt cache has lapsed since the last request, and no turn runs: the next prompt re-reads it all.
-export const cold = (s: Scene) => !s.busy && s.cache !== null && s.at - s.cache.at > s.cache.ttl
+// The prompt cache has expired, and no turn runs: the next prompt re-reads it all.
+export const cold = (s: Scene) => !s.busy && s.cache !== null && s.at >= s.cache.expiresAt
 
 // Claude started or stopped waiting on the person.
 export const wait = (s: Scene, isWaiting: boolean) => {

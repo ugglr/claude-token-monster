@@ -533,9 +533,9 @@ const STATES = {
   cold: loopForever(function* (p) {
     const s = p.s
     p.doing = ''
-    s.cache = { at: s.at, tokens: 118_000, ttl: 5 * MINUTE }
+    s.cache = { expiresAt: s.at + 5 * MINUTE, tokens: 118_000 }
     yield* wait(30)
-    s.cache.at = s.at - 6 * MINUTE
+    s.cache.expiresAt = s.at - MINUTE
     yield* wait(80)
     s.cache = null
   }),

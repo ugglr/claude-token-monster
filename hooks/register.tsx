@@ -1,7 +1,9 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, ModelUsage, Register, SessionContextUsage, Timer } from 'claude-code'
+import type { EngineInterface, Register, SessionContextUsage, SessionPromptCache, Timer } from 'claude-code'
 
 import type { Belly, Limit, Look, Slice } from '../types'
+import * as calls from './calls'
+import type { Call } from './calls'
 import { OLD_DIET, label, registerDiet } from './diet'
 import { PANE, PANE_OPEN, isDietWord, isSoundWord, kilo, tokens } from './format'
 import { levelOf, xpFor } from './grow'
@@ -169,8 +171,6 @@ const born = atom({ plugin: 'token-monster', key: 'born' } as const, null)
 const egg = atom({ plugin: 'token-monster', key: 'hatching' } as const, false)
 // Whether the sound is on, for the s button's label; hooks/sound.tsx keeps it.
 const sound = atom({ plugin: 'token-monster', key: 'sound' } as const, false)
-// The prompt cache as the main loop's last response left it.
-const cache = atom({ plugin: 'token-monster', key: 'cache' } as const, null)
 // The call Claude waits on the person for, as the readout names it, how many when more than one wait, or null.
 const waiting = atom({ plugin: 'token-monster', key: 'waiting' } as const, null)
 
@@ -414,35 +414,26 @@ const rally = async ($: EngineInterface, isListed = false) => {
   }
 }
 
-// The prompt cache lapses 5 minutes after a request, or an hour on some sessions;
-// the API does not say which. 5 minutes, until a response after a longer gap still
-// reads most of its prompt from the cache: then an hour, until one reads less than
-// half (it lapsed but for a shared prefix, or the model changed).
-const CACHE_SHORT = 5 * MINUTE
-const CACHE_LONG = 60 * MINUTE
-
-// Wakes the clock the moment the cache lapses, so the bowl shows on time.
+// Wakes the clock the moment the cache expires, so the bowl shows on time.
 let chill: Timer | undefined
 
-// A main loop response came, for a request sent at `sent`: the cache holds its prompt from then.
-const warm = async ($: EngineInterface, sent: number, usage: ModelUsage) => {
-  const prompt = usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens
-  const last = await read($, cache)
-  const isRead = usage.cache_read_input_tokens > prompt / 2
-  const isLong = isRead && last !== null && (last.ttl === CACHE_LONG || sent - last.at > CACHE_SHORT)
-  const kept = { at: sent, tokens: prompt + usage.output_tokens, ttl: isLong ? CACHE_LONG : CACHE_SHORT }
+// The prompt cache as the engine reports it: nothing to go cold without both figures.
+const chilled = async ($: EngineInterface, reported: SessionPromptCache | undefined) => {
+  const { expiresAt, recacheTokens } = reported ?? {}
 
-  scene.cache = await update($, cache, () => kept)
+  scene.cache = expiresAt === undefined || recacheTokens === undefined ? null : { expiresAt, tokens: recacheTokens }
+
+  const left = (scene.cache?.expiresAt ?? 0) - (await clocked($))
+
   chill?.cancel()
-  chill = $.clock.after(Math.max(0, sent + kept.ttl - (await clocked($))) + 1, () => void clocked($))
+  // Requests move the expiry, so the timer reads it again when it fires.
+  if (left > 0) chill = $.clock.after(left + 1, () => void reheat($))
 }
+
+const reheat = async ($: EngineInterface) => chilled($, (await $.session.usage()).promptCache)
 
 // A new conversation (/clear) or a compacted one: nothing of it is cached yet to go cold.
-const forget = async ($: EngineInterface) => {
-  chill?.cancel()
-  scene.cache = await update($, cache, () => null)
-  await clocked($)
-}
+const forget = async ($: EngineInterface) => chilled($, undefined)
 
 // A single tool result this big, in tokens, makes it gag: rare in normal use.
 const HUGE = 20_000
@@ -456,89 +447,26 @@ const gag = async ($: EngineInterface, call: Call, size: number) => {
   await reply($, 'x', `*gag* ${call.label.slice(0, 42 - tail.length)}${tail}`)
 }
 
-// Every tool call in flight, by its id: its tool, label and arguments, its loop ('' for
-// the main one, else the subagent's id), whether the person was asked, and whether the
-// auto mode classifier refused it.
-type Call = { tool: string; label: string; input: Record<string, unknown>; loop: string; asked: boolean; refused: boolean }
-
-const calls = new Map<string, Call>()
-
-// Whether a dialog's arguments are this call's.
-const same = (args: unknown, call: Call) =>
-  Object.entries((args ?? {}) as Record<string, unknown>).every(([key, value]) => JSON.stringify(value) === JSON.stringify(call.input[key]))
-
-// A call as fed up counts it: its tool and all its arguments, never its label, kept as
-// a short hash rather than the arguments themselves.
-const identity = ({ tool, input }: Call) => {
-  const { tool_use_id, agentId, consent, ...args } = input
-  let h = 5381
-
-  for (const char of `${tool} ${JSON.stringify(args)}`) h = (Math.imul(h, 33) ^ char.charCodeAt(0)) >>> 0
-
-  return h.toString(36)
-}
-
-// The engine's own words when a call is refused: by the person at its dialog (the main
-// loop's or a subagent's), a deny rule, the classifier or a safety check. No field says
-// so; the result's text is the firmest sign there is.
-const REFUSED = /^(The user doesn't want to|Permission (to use|for this) )/
-
-// The last call that failed in each loop: the same one failing again, with no success
-// between, makes it fed up. It only shows; the model is never told.
-const failed = new Map<string, string>()
-
-const tally = async ($: EngineInterface, call: Call, ran: { text?: string; isError?: boolean; deny?: unknown }) => {
-  // A refusal, at the dialog, by the classifier or by a hook, is someone's say: it
-  // neither counts as a failure nor clears one.
-  if (call.refused || ran.deny !== undefined || REFUSED.test(ran.text ?? '')) return
-  if (ran.isError !== true) {
-    failed.delete(call.loop)
-    return
-  }
-
-  if (failed.get(call.loop) === identity(call)) {
-    fedUp(scene)
-    await reply($, '-', `ugh. ${call.label.slice(0, 30)} failed again`)
-  }
-  failed.set(call.loop, identity(call))
-}
-
-// What a finished call fed it: a meal, maybe a gag, and a tally of failures.
-const eat = async ($: EngineInterface, call: Call, ran: { text?: string; isError?: boolean; deny?: unknown }) => {
-  const size = tokens(ran.text)
+// What a finished call fed it: a meal, maybe a gag.
+const eat = async ($: EngineInterface, call: Call, text: string | undefined) => {
+  const size = tokens(text)
 
   serve(scene, size, toolColor(call.tool))
   if (size >= HUGE) await gag($, call, size)
-  await tally($, call, ran)
 }
 
-// The calls waiting on the person, oldest first, by id: a permission dialog or a
-// question each, the main loop's or a subagent's. The order dialogs queue in is the
-// engine's, so the readout names a call only when it is the one waiting.
-let asks: string[] = []
+// The wait last shown: the atom is written only when it changes, as the chime goes by that.
+let shown: string | null = null
 
 const show = async ($: EngineInterface) => {
-  wait(scene, asks.length > 0)
-  await update($, waiting, () =>
-    asks.length === 0 ? null : asks.length === 1 ? (calls.get(asks[0]!)?.label ?? null) : `${asks.length} calls`,
-  )
+  const next = calls.waitingFor()
+
+  if (next === shown) return
+
+  shown = next
+  wait(scene, next !== null)
+  await update($, waiting, () => shown)
 }
-
-const ask = async ($: EngineInterface, id: string) => {
-  asks = [...asks.filter(one => one !== id), id]
-  await show($)
-}
-
-// These calls are no longer waiting: answered, running, or ended.
-const answered = async ($: EngineInterface, ids: readonly string[]) => {
-  if (!asks.some(id => ids.includes(id))) return
-
-  asks = asks.filter(id => !ids.includes(id))
-  await show($)
-}
-
-// The first sign a call asked about runs: the person said yes.
-const runs = ($: EngineInterface, id: string) => answered($, [id])
 
 const CALLING = { eye: 'O', say: 'psst! me waiting for you' }
 const waitLine = (call: string) => `> waiting for you: ${call}`
@@ -582,22 +510,30 @@ const bank = async ($: EngineInterface) => {
 
   banked = scene.eaten
 
-  let total: number
+  let total: number | undefined
 
   try {
-    // Read back first: another session may have banked its own meals meanwhile.
-    total = (Number(await $.store.get('xp')) || 0) + fresh
-    await $.store.set('xp', total)
-  } catch {
-    // Not banked; the next try takes these tokens too.
+    // Written only if nobody wrote since the read (another bank, another session): a
+    // miss reads again.
+    for (let tries = 0; total === undefined && tries < 5; tries++) {
+      const held = await $.store.get('xp', { isVersioned: true })
+      const sum = (Number(held.value) || 0) + fresh
+
+      if ((await $.store.set('xp', sum, { ifVersion: held.version })).isSet) total = sum
+    }
+  } catch {}
+
+  // Not banked; the next try takes these tokens too.
+  if (total === undefined) {
     banked -= fresh
     return
   }
 
+  // Banks can finish out of order: the total never goes down.
+  const kept = await update($, xp, current => Math.max(current, total))
   const was = scene.rank
 
-  await update($, xp, () => total)
-  levelUp(scene, levelOf(total))
+  levelUp(scene, levelOf(kept))
 
   if (was > 0 && scene.rank > was) {
     const gift = WARDROBE.find(one => one.level === scene.rank)
@@ -687,7 +623,6 @@ export const register: Register = on => {
     }
 
     scene.look = await read($, look)
-    scene.cache = await read($, cache)
 
     // 24-bit color announces itself in COLORTERM; Apple Terminal, for one, does not have it.
     const depth = (await $.env.get('COLORTERM')) ?? ''
@@ -698,6 +633,7 @@ export const register: Register = on => {
 
     await feed($, usage.context)
     await stock($, usage.rateLimits)
+    await chilled($, usage.promptCache)
     pulse?.cancel()
     pulse = $.clock.every(MINUTE, () => void tick($))
     await wake($)
@@ -747,6 +683,7 @@ export const register: Register = on => {
   on('session.measure', async ($, e, next) => {
     if (e.changed.includes('context')) await feed($, e.context)
     if (e.changed.includes('rateLimits')) await stock($, e.rateLimits)
+    if (e.changed.includes('promptCache')) await chilled($, e.promptCache)
 
     return next(e)
   })
@@ -791,15 +728,12 @@ export const register: Register = on => {
   on('turn.step', async function* ($, e, next) {
     const stream = next(e)
     const names = new Map<number, string>()
-    // The main loop's requests are timed for the prompt cache.
-    const sent = e.agentId === undefined ? await $.clock.now() : null
 
     for await (const chunk of stream) {
       if (chunk.kind === 'text') serve(scene, tokens(chunk.text), TEXT)
       if (chunk.kind === 'thinking') serve(scene, tokens(chunk.text), THINKING)
       if (chunk.kind === 'tool') names.set(chunk.index, chunk.name)
       if (chunk.kind === 'input') serve(scene, tokens(chunk.json), toolColor(names.get(chunk.index)))
-      if (chunk.kind === 'stop' && sent !== null && chunk.usage !== null) await warm($, sent, chunk.usage)
 
       yield chunk
     }
@@ -828,51 +762,31 @@ export const register: Register = on => {
       await bank($)
     }
 
-    // A loop's turn ended: none of its calls waits any more.
-    await answered($, asks.filter(id => calls.get(id)?.loop === (e.agentId ?? '')))
+    calls.endTurn(e.agentId ?? '')
+    await show($)
     await rally($, true)
 
     return next(e)
   })
 
-  // A dialog up for the person: the ask path raises this hook once the mode's own
-  // decider (the auto mode classifier) has not settled it. It carries no call id, so
-  // it goes to the call in flight in its loop with the same tool and arguments. A
-  // settings hook that answered it asks no one.
+  // A dialog up for the person, a permission or a question: the ask path raises this
+  // hook once the mode's own decider (the auto mode classifier) has not settled it.
+  // A settings hook that answered it asks no one.
   on('classic.PermissionRequest', async ($, e, next) => {
     const done = await next(e)
-    const found = [...calls].find(
-      ([, call]) => !call.asked && call.tool === e.tool_name && call.loop === (e.agent_id ?? '') && same(e.tool_input, call),
-    )
 
-    if (done.decision === undefined && found !== undefined) {
-      found[1].asked = true
-      await ask($, found[0])
+    if (done.decision === undefined) {
+      calls.ask(e.tool_name, e.tool_input, e.agent_id ?? '')
+      await show($)
     }
 
     return done
   })
 
-  // The auto mode classifier refused a call.
-  on('classic.PermissionDenied', async ($, e, next) => {
-    const call = calls.get(e.tool_use_id)
-
-    if (call !== undefined) call.refused = true
-
-    return next(e)
-  })
-
-  // No event says a dialog was answered. Its call running says yes: a subagent being
-  // spawned, or the run-in-background hint a long command shows. A no ends the call.
-  on('agent.spawn', async ($, e, next) => {
-    await runs($, e.tool_use_id)
-
-    return next(e)
-  })
-
-  // Drawing may not write state: the wait ends on the next tick of the clock.
-  on('ui.render', { component: 'ToolProgress' }, ($, e, next) => {
-    if (asks.includes(e.props.tool_use_id)) $.clock.after(0, () => void runs($, e.props.tool_use_id))
+  // The call is allowed and about to run: nobody waits on the person for it any more.
+  on('tool.run', async ($, e, next) => {
+    calls.run(e.tool_use_id)
+    await show($)
 
     return next(e)
   })
@@ -880,9 +794,7 @@ export const register: Register = on => {
   // A new conversation, or another resumed: its calls, waits, failures and cache start over.
   on('classic.SessionStart', async ($, e, next) => {
     if (e.source === 'clear' || e.source === 'resume') {
-      calls.clear()
-      asks = []
-      failed.clear()
+      calls.reset()
       await show($)
       await forget($)
     }
@@ -900,16 +812,12 @@ export const register: Register = on => {
       label: `${e.tool} ${label(e as unknown as Record<string, unknown>)}`.trim(),
       input: e as unknown as Record<string, unknown>,
       loop: e.agentId ?? '',
-      asked: false,
-      refused: false,
     }
 
-    calls.set(id, call)
+    calls.start(id, call)
 
     // Everything counted up is inside the try, so the finally always counts it down.
     try {
-      // A question's whole run is the wait for the person's answer.
-      if (e.tool === 'AskUserQuestion') await ask($, id)
       if (isMain) {
         scene.tools.set(id, e.tool)
         if (isAgent) inflight += 1
@@ -919,9 +827,16 @@ export const register: Register = on => {
 
       const ran = await next(e)
 
-      await answered($, [id])
+      const isAgain = calls.end(id, ran)
+
+      await show($)
       if (isMain) hit(scene, ran.isError === true, await $.clock.now())
-      await eat($, call, ran)
+      await eat($, call, ran.text)
+      // It only shows; the model is never told.
+      if (isAgain) {
+        fedUp(scene)
+        await reply($, '-', `ugh. ${call.label.slice(0, 30)} failed again`)
+      }
       if (isMain) {
         await update($, combo, () => scene.combo)
         lapse?.cancel()
@@ -930,8 +845,8 @@ export const register: Register = on => {
 
       return ran
     } finally {
-      await answered($, [id])
-      calls.delete(id)
+      calls.end(id)
+      await show($)
       if (isMain) {
         scene.tools.delete(id)
         if (isAgent) inflight -= 1
@@ -952,7 +867,7 @@ export const register: Register = on => {
   })
 
   // Where the pane does not show (a narrow terminal, or closed), one line above the
-  // prompt carries the readout. The band is shared: only one mod draws it at a time.
+  // prompt carries the readout. Each mod draws its own row of the band, stacked.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
 
@@ -1079,9 +994,9 @@ export const register: Register = on => {
     // for both puts the sprite beside the readout instead, as tall as it, twice as wide.
     const { bodyColumns, scroll } = e.props
     const wide = Math.max(16, Math.min(64, bodyColumns))
-    const beside = Math.min(48, bodyColumns - 1 - 2 * Math.min(scroll.bodyRows, lines(Math.min(48, wide))))
-    const isBeside =
-      e.surface === 'terminal' && 'Raster' in elements && scroll.bodyRows - lines(Math.min(48, wide)) - 1 < 10 && beside >= 40
+    const stacked = lines(Math.min(48, wide))
+    const beside = Math.min(48, bodyColumns - 1 - 2 * Math.min(scroll.bodyRows, stacked))
+    const isBeside = e.surface === 'terminal' && 'Raster' in elements && scroll.bodyRows - stacked - 1 < 10 && beside >= 40
     const columns = isBeside ? beside : Math.min(48, wide)
     const readoutLines = lines(columns)
     const width = Math.max(6, Math.min(BAR, columns - 23))
@@ -1101,6 +1016,10 @@ export const register: Register = on => {
       )
     }
     const layers = stack(pie, full.window || 1, width)
+    const fedLine = `${full.ate > 0 ? `last bite +${kilo(full.ate)}, ` : ''}fed ${span(at - full.fedAt)} ago`
+    // How long the cache has left, minutes rounded up; left out unless the line fits.
+    const left = (scene.cache?.expiresAt ?? 0) - at
+    const warmth = left > 0 ? `, cache warm ${span(Math.ceil(left / MINUTE) * MINUTE)}` : ''
     let sprite
 
     // Raster draws on the terminal only; elsewhere it is an empty fragment.
@@ -1143,9 +1062,7 @@ export const register: Register = on => {
               ? `> ${activity}${chain}`
               : kept !== null
                 ? `cold cache: next prompt re-reads ~${kilo(kept.tokens)} uncached`
-                : full.ate > 0
-                  ? `last bite +${kilo(full.ate)}, fed ${span(at - full.fedAt)} ago`
-                  : `fed ${span(at - full.fedAt)} ago`}
+                : fedLine + (fedLine.length + warmth.length <= columns ? warmth : '')}
         </Text>
         {pie.length === 0 ? (
           row('belly', full.percent, `${kilo(full.tokens)}/${kilo(full.window)}`)
