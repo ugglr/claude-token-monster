@@ -375,7 +375,7 @@ const band = ($: Engine, bodyColumns = 100) =>
     plugin: 'token-monster',
     surface: 'terminal',
     component: 'AbovePrompt',
-    props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns, scroll: { offset: 0, bodyRows: 10 }, view: {} },
+    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns, scroll: { offset: 0, bodyRows: 10 }, view: {} },
   })
 
 test('without a placed pane, one line above the prompt carries the readout', async ($, on) => {

@@ -107,7 +107,7 @@ test('crossing a level says so, and names what it got', async ($, on) => {
   on('ui.toast', (_, e) => {
     toasts.push((e as { text: string }).text)
 
-    return {} as never
+    return { value: {} } as never
   })
   await start($)
   await $.turn.start({ text: 'go', turnId: 't1' })
