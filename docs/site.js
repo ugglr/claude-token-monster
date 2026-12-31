@@ -2,7 +2,7 @@
 // hooks/paint.ts, compiled to paint.js (the command is at the top of that file).
 // Each one gets its own scene, stepped at 10 frames a second like in the pane,
 // and fed a made-up session so it eats, burns, powers up and falls asleep.
-import { choke, cold as isCold, createScene, fedUp, finishTurn, hatch, hit, levelUp, paint, perk, pet as stroke, serve, startTurn, step, toolColor, typed, wait as calls, AMBER, BURP, BURST, EGG, LEVEL_UP, MINUTE, PALETTE, PROMPT, RED, SAD, STARVING, TEXT, THINKING, WARDROBE } from './paint.js'
+import { choke, cold as isCold, createScene, fedUp, finishTurn, hatch, hit, levelUp, paint, perk, pet as stroke, serve, startTurn, step, toolColor, typed, wait as calls, AMBER, BURP, BURST, EGG, LEVEL_UP, MINUTE, OUTFITS, PALETTE, PROMPT, RED, SAD, STARVING, TEXT, THINKING, WARDROBE } from './paint.js'
 
 const FPS = 10
 const COLORS = Object.keys(PALETTE)
@@ -641,6 +641,12 @@ const STATES = {
     for (const { level } of WARDROBE) {
       levelUp(s, level)
       yield* wait(LEVEL_UP + 25)
+    }
+  }),
+  holidays: loopForever(function* (p) {
+    for (const outfit of Object.keys(OUTFITS)) {
+      p.s.outfit = outfit
+      yield* wait(50)
     }
   }),
   egg: loopForever(function* (p) {

@@ -174,7 +174,8 @@ const createScene = (look) => ({
   waitAt: -1e3,
   cache: null,
   gagAt: -100,
-  fedUpAt: -100
+  fedUpAt: -100,
+  outfit: null
 });
 const serve = (s, tokens, color, heats = true) => {
   if (tokens <= 0) return;
@@ -354,6 +355,7 @@ const shape = (s, width, height) => {
     grown,
     egg: egg2,
     rank: s.rank,
+    dress: s.outfit === null ? null : OUTFITS[s.outfit],
     width,
     // Red and magenta monsters wear their reds in blue and teal, so they show.
     reddish: s.look.color === "red" || s.look.color === "magenta"
@@ -1345,7 +1347,7 @@ const limbs = (c, f, s) => {
     }
     for (let k = 0; k <= steps; k++) {
       const p = k / Math.max(1, steps);
-      c.disc(ease(ax, hand.x, p), ease(ay, hand.y, p), thick, arm);
+      c.disc(ease(ax, hand.x, p), ease(ay, hand.y, p), thick, f.dress === null ? arm : p > 0.7 ? f.dress.trim : f.dress.cloth);
     }
     if (crab) {
       const gape = f.eating ? Math.abs(Math.sin(s.chew)) : f.cheering ? 1 : 0.45 + 0.15 * Math.sin(t * 0.1 + side);
@@ -1368,6 +1370,43 @@ const claw = (c, x, y, side, gape, thick, reach, color) => {
       c.disc(jx, jy, thick * width * (1 - p * 0.6), p > 0.8 ? mix(color, WHITE, 0.3) : mix(color, WHITE, 0.08));
     }
   }
+};
+const silhouette = ({ monster, wave }) => (nx, ny) => {
+  const angle = Math.atan2(ny, nx);
+  const d = Math.hypot(nx, ny);
+  if (monster === "crab") return d < 1 + (ny < 0 ? 0.12 * Math.max(0, Math.cos(nx * 7.5)) * -ny : 0);
+  if (monster === "cookie") return d < 1 + 0.06 * Math.sin(angle * 14 + wave * 2) + 0.04 * (hash(Math.floor(angle * 9 + 40)) - 0.5);
+  if (monster === "slime") {
+    const sx = ny > 0 ? nx / (1 + 0.32 * ny) : nx;
+    return Math.hypot(sx, ny) < 1 && ny < 0.9;
+  }
+  if (monster === "ghost") return ny < 0 ? d < 1 : Math.abs(nx) < 1 && ny < 1.05 + 0.2 * Math.sin(nx * 9 + wave * 4);
+  return d < 1;
+};
+const coat = (c, f) => {
+  if (f.dress === null) return;
+  const { cx, cy, rx, ry, monster } = f;
+  const { cloth, trim, front, button } = f.dress;
+  const inside = silhouette(f);
+  const neck = monster === "crab" ? 0.24 : 0.4;
+  const [px, py] = [1 / rx, 1 / ry];
+  for (let y = Math.floor(cy); y <= Math.ceil(cy + ry * 1.4); y++) {
+    for (let x = Math.floor(cx - rx * 1.4); x <= Math.ceil(cx + rx * 1.4); x++) {
+      const [nx, ny] = [(x + 0.5 - cx) * px, (y + 0.5 - cy) * py];
+      const collar = neck + 0.3 * Math.max(0, 1 - Math.abs(nx) / 0.5);
+      if (!inside(nx, ny) || ny < neck) continue;
+      if (ny < collar) {
+        if (front !== null) c.put(x, y, front);
+        continue;
+      }
+      const isEdge = !inside(nx - px, ny) || !inside(nx + px, ny) || !inside(nx, ny + py);
+      const isTrim = ny < collar + py || !inside(nx, ny + 2 * py);
+      const tone = isTrim ? trim : nx < -0.35 ? mix(cloth, WHITE, 0.14) : nx > 0.45 ? mix(cloth, BLACK, 0.22) : cloth;
+      c.put(x, y, isEdge ? mix(tone, INK, 0.65) : tone);
+    }
+  }
+  if (f.back) return;
+  for (let y = cy + ry * (neck + 0.3) + 2; y < cy + ry - 2; y += 2) c.line(cx - 1, y, cx + 1, y, button);
 };
 const torso = (c, f) => {
   const { monster, cx, cy, rx, ry, body, wave, t } = f;
@@ -1394,18 +1433,7 @@ const torso = (c, f) => {
       }
     }
   }
-  const shapeOf = (nx, ny) => {
-    const angle = Math.atan2(ny, nx);
-    const d = Math.hypot(nx, ny);
-    if (monster === "crab") return d < 1 + (ny < 0 ? 0.12 * Math.max(0, Math.cos(nx * 7.5)) * -ny : 0);
-    if (monster === "cookie") return d < 1 + 0.06 * Math.sin(angle * 14 + wave * 2) + 0.04 * (hash(Math.floor(angle * 9 + 40)) - 0.5);
-    if (monster === "slime") {
-      const sx = ny > 0 ? nx / (1 + 0.32 * ny) : nx;
-      return Math.hypot(sx, ny) < 1 && ny < 0.9;
-    }
-    if (monster === "ghost") return ny < 0 ? d < 1 : Math.abs(nx) < 1 && ny < 1.05 + 0.2 * Math.sin(nx * 9 + wave * 4);
-    return d < 1;
-  };
+  const shapeOf = silhouette(f);
   c.blob(cx, cy, rx, ry, body, shapeOf, {
     alpha: monster === "ghost" ? 0.88 : 1,
     belly: monster === "cookie" || monster === "gremlin" || monster === "crab"
@@ -1753,6 +1781,56 @@ const CROWN = {
   small: ["W..W..W", "L..G..D", "LL.R.DD", "LGGGGGD", "DDDDDDD"],
   big: ["W...W...W", "L...G...D", "LL.GRG.DD", "LLGGGGGDD", "LRGGBGGRD", "DDDDDDDDD"]
 };
+const OUTFITS = {
+  // A dinner jacket and a party hat.
+  newYear: {
+    cloth: 3421276,
+    trim: 5921426,
+    front: WHITE,
+    button: GOLD,
+    hat: {
+      small: ["...W...", "...P...", "..YYY..", "..PPP..", ".CCCCC."],
+      big: ["....WWW....", ".....W.....", "....PPP....", "....YYY....", "...PPPPP...", "...CCCCC...", "..PPPPPPP..", "..YYYYYYY.."]
+    },
+    colors: { W: WHITE, P: 16732067, Y: GOLD, C: 3526911 }
+  },
+  // A red silk jacket with gold knots, and a round cap.
+  lunarNewYear: {
+    cloth: 14164015,
+    trim: GOLD,
+    front: null,
+    button: GOLD,
+    hat: {
+      small: ["...G...", ".LRRRr.", "LRRRRRr", "GGGGGGG"],
+      big: ["......G......", ".....GGG.....", "...LLRRRrr...", "..LRRGRGRRr..", ".LRRRRGRRRRr.", ".LRRRRRRRRRr.", ".GGGGGGGGGGG.", ".gGgGgGgGgGg."]
+    },
+    colors: { G: GOLD, g: 13076992, R: 14164015, L: 16738906, r: 10228772 }
+  },
+  // A witch's hat and robe.
+  halloween: {
+    cloth: 5977248,
+    trim: 16747039,
+    front: null,
+    button: 16747039,
+    hat: {
+      small: ["....PP.", "...PP..", "..PPp..", "..OYO..", "PPPPPPp"],
+      big: [".......PP....", ".....LPPp....", ".....LPp.....", "....LPPPp....", "....OOYOO....", "...LPPPPPp...", "LPPPPPPPPPPPp"]
+    },
+    colors: { P: 7291585, L: 10121448, p: 4663942, O: 16747039, Y: GOLD_LIGHT }
+  },
+  // A red coat and hat, trimmed with white fur.
+  christmas: {
+    cloth: 13904437,
+    trim: 16184575,
+    front: null,
+    button: GOLD,
+    hat: {
+      small: ["...RRR.", "..RRRrW", ".RRRRr.", "WWWWWWW"],
+      big: ["....LRRR.....", "...LRRRRRr...", "..LRRRRRRrr..", "..LRRRRRr.WW.", ".LRRRRRRr.WW.", ".WWWWWWWWW...", ".wWWWWWWWw..."]
+    },
+    colors: { R: 13904437, L: 16738918, r: 10229798, W: 16184575, w: 13224932 }
+  }
+};
 const headTop = (f) => ({
   x: f.cx,
   y: f.monster === "cookie" ? f.cy - f.ry * 0.8 - eyeSize(f) : f.monster === "crab" ? f.cy - f.ry * 1.45 - eyeSize(f) : f.cy - f.ry * 0.9
@@ -1801,14 +1879,13 @@ const halo = (c, x, y, rx, t) => {
   }
 };
 const wear = (c, f, back) => {
-  const { rank, rx, ry, cx, cy, t, monster } = f;
+  const { rank, rx, ry, cx, cy, t, monster, dress } = f;
   const size = f.r0 >= 11.5 ? "big" : "small";
-  if (rank < UNLOCK.bow) return;
   if (back) {
     if (rank >= UNLOCK.cape) cape(c, f);
     return;
   }
-  if (!f.back) {
+  if (!f.back && rank >= UNLOCK.bow && dress === null) {
     const bow = f.reddish ? 2344112 : 14826075;
     sprite(c, BOW_TIE[size], cx, cy + ry * (monster === "slime" ? 0.66 : 0.95) + (size === "big" ? 2 : 1), {
       L: mix(bow, WHITE, 0.3),
@@ -1819,7 +1896,10 @@ const wear = (c, f, back) => {
   }
   const head = headTop(f);
   let crest = head.y;
-  if (rank >= UNLOCK.crown) {
+  if (dress !== null) {
+    sprite(c, dress.hat[size], head.x, head.y, dress.colors);
+    crest -= dress.hat[size].length;
+  } else if (rank >= UNLOCK.crown) {
     sprite(c, CROWN[size], head.x, head.y, { W: 16775400, L: GOLD_LIGHT, G: GOLD, D: 13076992, R: 16726876, B: 4037631 });
     crest -= CROWN[size].length;
     const glint = t % 70;
@@ -1985,6 +2065,7 @@ const draw = (s, width, height, shrink) => {
   leftovers(c, f);
   wear(c, f, true);
   torso(c, f);
+  coat(c, f);
   limbs(c, f, s);
   blaze(c, f, true);
   helpers(c, f, s.minions);
@@ -2089,6 +2170,7 @@ export {
   HATCH_WINDOW,
   LEVEL_UP,
   MINUTE,
+  OUTFITS,
   PALETTE,
   PROMPT,
   RED,

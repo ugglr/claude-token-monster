@@ -172,7 +172,7 @@ test('/token-monster swaps by name and lists the options for an unknown word', a
   on('ui.open', () => ({ value: { isPlaced: true } }))
 
   expect((await run($, 'dragon')).text).toBe(
-    'Me not know dragon. Monsters: cookie, slime, ghost, gremlin, crab. Colors: blue, cyan, green, yellow, magenta, red, white, amber. Or: diet (or eat), sound on|off.',
+    'Me not know dragon. Monsters: cookie, slime, ghost, gremlin, crab. Colors: blue, cyan, green, yellow, magenta, red, white, amber. Or: diet (or eat), sound on|off, holidays on|off.',
   )
   expect((await run($, 'Gremlin GREEN')).text).toBe('Token Monster is hungry.')
   expect(await (await pane($, 'desktop')).find(text(' |  o   o  |'))).toBeDefined()

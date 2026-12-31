@@ -39,6 +39,7 @@ Or by name: `/token-monster slime green`, `/token-monster diet`, `/token-monster
 - **Calling you:** Claude is waiting on you, at a permission dialog or a question. It waves both hands and hops, a ! blinks beside its head, and the readout names the call (or says how many wait); with sound on, one soft chime. It stops once the call runs or is refused.
 - **Cold leftovers:** a frosted bowl with a snowflake beside it. The prompt cache has expired, so the readout says how many tokens your next prompt re-reads uncached. While it is still warm and Claude is idle, the readout says for how long, where the line has room.
 - **Levels:** it grows with every token it eats, across sessions, and earns a bow tie, a propeller cap, a crown, a cape and a halo. Each session starts with an egg.
+- **Holiday clothes:** on special days it dresses up, at any level, by your own local date: a party hat for New Year (31 December and 1 January), a red silk jacket for Lunar New Year (the eve to the third day), a witch's hat for Halloween and a red coat for Christmas (24 to 26 December). `/token-monster holidays off` turns this off.
 
 It also sleeps when nothing happens, waves when you come back, and does little antics while it waits.
 

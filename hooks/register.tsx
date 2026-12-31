@@ -6,6 +6,7 @@ import * as calls from './calls'
 import type { Call } from './calls'
 import { OLD_DIET, label, registerDiet } from './diet'
 import { PANE, PANE_OPEN, isDietWord, isSoundWord, kilo, tokens } from './format'
+import { outfitOn } from './holidays'
 import { levelOf, xpFor } from './grow'
 import {
   AMBER,
@@ -238,12 +239,16 @@ const larder = (limits: readonly Limit[]) => {
   return 'pantry full. feast time!'
 }
 
-// The time, kept for the readout, and the local hour, which sets the sky.
+// Whether it dresses up on special days: yes, until `/token-monster holidays off`.
+let isFestive = true
+
+// The time, kept for the readout, the local hour, which sets the sky, and the day's clothes.
 const clocked = async ($: EngineInterface) => {
   const at = await $.clock.now()
   const when = new Date(at)
 
   scene.hour = when.getHours() + when.getMinutes() / 60
+  scene.outfit = isFestive ? outfitOn(when) : null
   scene.at = await update($, now, () => at)
 
   return at
@@ -625,6 +630,7 @@ export const register: Register = on => {
     }
 
     scene.look = await read($, look)
+    isFestive = (await $.store.get('holidays')) !== false
 
     // 24-bit color announces itself in COLORTERM; Apple Terminal, for one, does not have it.
     const depth = (await $.env.get('COLORTERM')) ?? ''
@@ -648,8 +654,8 @@ export const register: Register = on => {
     saver = $.clock.every(BANK_MS, () => void bank($))
     await $.command.register({
       name: 'token-monster',
-      description: 'Open the Token Monster pane, swap its monster and color, put it on a diet, or turn sound on or off',
-      argumentHint: `[${NAMES.join('|')}] [color] | diet | eat | sound on|off`,
+      description: 'Open the Token Monster pane, swap its monster and color, put it on a diet, or turn sound or holiday clothes on or off',
+      argumentHint: `[${NAMES.join('|')}] [color] | diet | eat | sound on|off | holidays on|off`,
     })
     await update($, view, () => 'monster')
     await $.ui.close({ id: OLD_DIET })
@@ -664,11 +670,21 @@ export const register: Register = on => {
 
     if (isDietWord(e.args) || isSoundWord(e.args)) return next(e)
 
+    if (words[0] === 'holidays') {
+      if (words[1] !== undefined && words[1] !== 'on' && words[1] !== 'off') return { text: 'Usage: /token-monster holidays on|off' }
+
+      isFestive = words[1] === undefined ? !isFestive : words[1] === 'on'
+      await $.store.set('holidays', isFestive)
+      await clocked($)
+
+      return { text: isFestive ? 'Holidays on. Me dress up on special days.' : 'Holidays off. Me wear the usual.' }
+    }
+
     const unknown = words.filter(word => !NAMES.includes(word) && !COLORS.includes(word))
 
     if (unknown.length > 0) {
       return {
-        text: `Me not know ${unknown.join(', ')}. Monsters: ${NAMES.join(', ')}. Colors: ${COLORS.join(', ')}. Or: diet (or eat), sound on|off.`,
+        text: `Me not know ${unknown.join(', ')}. Monsters: ${NAMES.join(', ')}. Colors: ${COLORS.join(', ')}. Or: diet (or eat), sound on|off, holidays on|off.`,
       }
     }
 

@@ -83,8 +83,11 @@ export type Scene = {
   gagAt: number
   // When the same call failing again made it fed up.
   fedUpAt: number
+  // What a special day has it wear, or null.
+  outfit: Outfit | null
 }
 
+export type Outfit = 'newYear' | 'lunarNewYear' | 'halloween' | 'christmas'
 type Point = { x: number; y: number }
 type Serving = { tokens: number; color: number }
 type Mote = { x: number; y: number; px: number; py: number; color: number }
@@ -317,6 +320,7 @@ export const createScene = (look: Look): Scene => ({
   cache: null,
   gagAt: -100,
   fedUpAt: -100,
+  outfit: null,
 })
 
 // Tokens arriving: they heat the monster up and fly into its mouth. Typing only
@@ -584,6 +588,7 @@ const shape = (s: Scene, width: number, height: number) => {
     grown,
     egg,
     rank: s.rank,
+    dress: s.outfit === null ? null : OUTFITS[s.outfit],
     width,
     // Red and magenta monsters wear their reds in blue and teal, so they show.
     reddish: s.look.color === 'red' || s.look.color === 'magenta',
@@ -2010,7 +2015,7 @@ const limbs = (c: Canvas, f: Shape, s: Scene) => {
     for (let k = 0; k <= steps; k++) {
       const p = k / Math.max(1, steps)
 
-      c.disc(ease(ax, hand.x, p), ease(ay, hand.y, p), thick, arm)
+      c.disc(ease(ax, hand.x, p), ease(ay, hand.y, p), thick, f.dress === null ? arm : p > 0.7 ? f.dress.trim : f.dress.cloth)
     }
 
     if (crab) {
@@ -2044,6 +2049,59 @@ const claw = (c: Canvas, x: number, y: number, side: number, gape: number, thick
       c.disc(jx, jy, thick * width * (1 - p * 0.6), p > 0.8 ? mix(color, WHITE, 0.3) : mix(color, WHITE, 0.08))
     }
   }
+}
+
+// Whether a point, in the body's own radii, is inside it.
+const silhouette = ({ monster, wave }: Shape) => (nx: number, ny: number) => {
+  const angle = Math.atan2(ny, nx)
+  const d = Math.hypot(nx, ny)
+
+  // The shell rises in three bumps along its top edge, as in the CrabStack mark.
+  if (monster === 'crab') return d < 1 + (ny < 0 ? 0.12 * Math.max(0, Math.cos(nx * 7.5)) * -ny : 0)
+
+  if (monster === 'cookie') return d < 1 + 0.06 * Math.sin(angle * 14 + wave * 2) + 0.04 * (hash(Math.floor(angle * 9 + 40)) - 0.5)
+  if (monster === 'slime') {
+    const sx = ny > 0 ? nx / (1 + 0.32 * ny) : nx
+
+    return Math.hypot(sx, ny) < 1 && ny < 0.9
+  }
+  if (monster === 'ghost') return ny < 0 ? d < 1 : Math.abs(nx) < 1 && ny < 1.05 + 0.2 * Math.sin(nx * 9 + wave * 4)
+
+  return d < 1
+}
+
+// A special day's coat, cut to the body: open in a V below the mouth, trimmed along the
+// collar and the hem, with its buttons down the front.
+const coat = (c: Canvas, f: Shape) => {
+  if (f.dress === null) return
+
+  const { cx, cy, rx, ry, monster } = f
+  const { cloth, trim, front, button } = f.dress
+  const inside = silhouette(f)
+  const neck = monster === 'crab' ? 0.24 : 0.4
+  const [px, py] = [1 / rx, 1 / ry]
+
+  for (let y = Math.floor(cy); y <= Math.ceil(cy + ry * 1.4); y++) {
+    for (let x = Math.floor(cx - rx * 1.4); x <= Math.ceil(cx + rx * 1.4); x++) {
+      const [nx, ny] = [(x + 0.5 - cx) * px, (y + 0.5 - cy) * py]
+      const collar = neck + 0.3 * Math.max(0, 1 - Math.abs(nx) / 0.5)
+
+      if (!inside(nx, ny) || ny < neck) continue
+      if (ny < collar) {
+        if (front !== null) c.put(x, y, front)
+        continue
+      }
+
+      const isEdge = !inside(nx - px, ny) || !inside(nx + px, ny) || !inside(nx, ny + py)
+      const isTrim = ny < collar + py || !inside(nx, ny + 2 * py)
+      const tone = isTrim ? trim : nx < -0.35 ? mix(cloth, WHITE, 0.14) : nx > 0.45 ? mix(cloth, BLACK, 0.22) : cloth
+
+      c.put(x, y, isEdge ? mix(tone, INK, 0.65) : tone)
+    }
+  }
+
+  if (f.back) return
+  for (let y = cy + ry * (neck + 0.3) + 2; y < cy + ry - 2; y += 2) c.line(cx - 1, y, cx + 1, y, button)
 }
 
 // The body: bigger as the context fills, thinner when starving, each monster its own shape.
@@ -2083,23 +2141,7 @@ const torso = (c: Canvas, f: Shape) => {
     }
   }
 
-  const shapeOf = (nx: number, ny: number) => {
-    const angle = Math.atan2(ny, nx)
-    const d = Math.hypot(nx, ny)
-
-    // The shell rises in three bumps along its top edge, as in the CrabStack mark.
-    if (monster === 'crab') return d < 1 + (ny < 0 ? 0.12 * Math.max(0, Math.cos(nx * 7.5)) * -ny : 0)
-
-    if (monster === 'cookie') return d < 1 + 0.06 * Math.sin(angle * 14 + wave * 2) + 0.04 * (hash(Math.floor(angle * 9 + 40)) - 0.5)
-    if (monster === 'slime') {
-      const sx = ny > 0 ? nx / (1 + 0.32 * ny) : nx
-
-      return Math.hypot(sx, ny) < 1 && ny < 0.9
-    }
-    if (monster === 'ghost') return ny < 0 ? d < 1 : Math.abs(nx) < 1 && ny < 1.05 + 0.2 * Math.sin(nx * 9 + wave * 4)
-
-    return d < 1
-  }
+  const shapeOf = silhouette(f)
 
   c.blob(cx, cy, rx, ry, body, shapeOf, {
     alpha: monster === 'ghost' ? 0.88 : 1,
@@ -2563,6 +2605,66 @@ const CROWN = {
   big: ['W...W...W', 'L...G...D', 'LL.GRG.DD', 'LLGGGGGDD', 'LRGGBGGRD', 'DDDDDDDDD'],
 }
 
+// What it wears on a special day, at any level, in place of the bow tie and the hat it
+// has earned. `front` is the shirt in the coat's V, or null for bare monster.
+export const OUTFITS: Record<Outfit, {
+  cloth: number
+  trim: number
+  front: number | null
+  button: number
+  hat: { small: readonly string[]; big: readonly string[] }
+  colors: Record<string, number>
+}> = {
+  // A dinner jacket and a party hat.
+  newYear: {
+    cloth: 0x34345c,
+    trim: 0x5a5a92,
+    front: WHITE,
+    button: GOLD,
+    hat: {
+      small: ['...W...', '...P...', '..YYY..', '..PPP..', '.CCCCC.'],
+      big: ['....WWW....', '.....W.....', '....PPP....', '....YYY....', '...PPPPP...', '...CCCCC...', '..PPPPPPP..', '..YYYYYYY..'],
+    },
+    colors: { W: WHITE, P: 0xff4fa3, Y: GOLD, C: 0x35d0ff },
+  },
+  // A red silk jacket with gold knots, and a round cap.
+  lunarNewYear: {
+    cloth: 0xd8202f,
+    trim: GOLD,
+    front: null,
+    button: GOLD,
+    hat: {
+      small: ['...G...', '.LRRRr.', 'LRRRRRr', 'GGGGGGG'],
+      big: ['......G......', '.....GGG.....', '...LLRRRrr...', '..LRRGRGRRr..', '.LRRRRGRRRRr.', '.LRRRRRRRRRr.', '.GGGGGGGGGGG.', '.gGgGgGgGgGg.'],
+    },
+    colors: { G: GOLD, g: 0xc78a00, R: 0xd8202f, L: 0xff6a5a, r: 0x9c1424 },
+  },
+  // A witch's hat and robe.
+  halloween: {
+    cloth: 0x5b34a0,
+    trim: 0xff8a1f,
+    front: null,
+    button: 0xff8a1f,
+    hat: {
+      small: ['....PP.', '...PP..', '..PPp..', '..OYO..', 'PPPPPPp'],
+      big: ['.......PP....', '.....LPPp....', '.....LPp.....', '....LPPPp....', '....OOYOO....', '...LPPPPPp...', 'LPPPPPPPPPPPp'],
+    },
+    colors: { P: 0x6f42c1, L: 0x9a70e8, p: 0x472a86, O: 0xff8a1f, Y: GOLD_LIGHT },
+  },
+  // A red coat and hat, trimmed with white fur.
+  christmas: {
+    cloth: 0xd42a35,
+    trim: 0xf6f4ff,
+    front: null,
+    button: GOLD,
+    hat: {
+      small: ['...RRR.', '..RRRrW', '.RRRRr.', 'WWWWWWW'],
+      big: ['....LRRR.....', '...LRRRRRr...', '..LRRRRRRrr..', '..LRRRRRr.WW.', '.LRRRRRRr.WW.', '.WWWWWWWWW...', '.wWWWWWWWw...'],
+    },
+    colors: { R: 0xd42a35, L: 0xff6a66, r: 0x9c1826, W: 0xf6f4ff, w: 0xc9cbe4 },
+  },
+}
+
 // Where a hat sits: on top of the head, or on the cookie and the crab, up on their eyes.
 const headTop = (f: Shape) => ({
   x: f.cx,
@@ -2636,16 +2738,15 @@ const halo = (c: Canvas, x: number, y: number, rx: number, t: number) => {
 // Everything it has earned, drawn before the face so the eyes and mouth stay on top.
 // `back` is the cape, behind the body; the rest go on after the body and the hair.
 const wear = (c: Canvas, f: Shape, back: boolean) => {
-  const { rank, rx, ry, cx, cy, t, monster } = f
+  const { rank, rx, ry, cx, cy, t, monster, dress } = f
   const size = f.r0 >= 11.5 ? 'big' : 'small'
 
-  if (rank < UNLOCK.bow) return
   if (back) {
     if (rank >= UNLOCK.cape) cape(c, f)
     return
   }
 
-  if (!f.back) {
+  if (!f.back && rank >= UNLOCK.bow && dress === null) {
     const bow = f.reddish ? 0x23c4b0 : 0xe23a5b
 
     sprite(c, BOW_TIE[size], cx, cy + ry * (monster === 'slime' ? 0.66 : 0.95) + (size === 'big' ? 2 : 1), {
@@ -2659,7 +2760,10 @@ const wear = (c: Canvas, f: Shape, back: boolean) => {
   const head = headTop(f)
   let crest = head.y
 
-  if (rank >= UNLOCK.crown) {
+  if (dress !== null) {
+    sprite(c, dress.hat[size], head.x, head.y, dress.colors)
+    crest -= dress.hat[size].length
+  } else if (rank >= UNLOCK.crown) {
     sprite(c, CROWN[size], head.x, head.y, { W: 0xfff8e8, L: GOLD_LIGHT, G: GOLD, D: 0xc78a00, R: 0xff3b5c, B: 0x3d9bff })
     crest -= CROWN[size].length
 
@@ -2897,6 +3001,7 @@ const draw = (s: Scene, width: number, height: number, shrink: number) => {
   leftovers(c, f)
   wear(c, f, true)
   torso(c, f)
+  coat(c, f)
   limbs(c, f, s)
   blaze(c, f, true)
   helpers(c, f, s.minions)
