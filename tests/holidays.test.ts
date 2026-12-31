@@ -58,15 +58,15 @@ test('every monster can wear every outfit, from level 1 and at every pane size',
 })
 
 test('the days that move, and the days either side', () => {
-  const run = (year: number, month: number, day: number, days: number) =>
+  const stretch = (year: number, month: number, day: number, days: number) =>
     Array.from({ length: days }, (_, i) => outfitOn(noon(year, month, day + i)))
 
-  expect(run(2027, 9, 14, 3)).toEqual([null, 'midAutumn', null])
-  expect(run(2027, 6, 24, 4)).toEqual([null, 'midsummer', 'midsummer', null])
-  expect(run(2027, 10, 27, 5)).toEqual([null, 'diwali', 'diwali', null, 'halloween'])
-  expect(run(2028, 3, 19, 4)).toEqual([null, 'nowruz', 'nowruz', null])
-  expect(run(2027, 3, 8, 5)).toEqual([null, 'eid', 'eid', 'eid', null])
-  expect(run(2028, 12, 11, 10)).toEqual([null, ...Array(8).fill('hanukkah'), null])
+  expect(stretch(2027, 9, 14, 3)).toEqual([null, 'midAutumn', null])
+  expect(stretch(2027, 6, 24, 4)).toEqual([null, 'midsummer', 'midsummer', null])
+  expect(stretch(2027, 10, 27, 5)).toEqual([null, 'diwali', 'diwali', null, 'halloween'])
+  expect(stretch(2028, 3, 19, 4)).toEqual([null, 'nowruz', 'nowruz', null])
+  expect(stretch(2027, 3, 8, 5)).toEqual([null, 'eid', 'eid', 'eid', null])
+  expect(stretch(2028, 12, 11, 10)).toEqual([null, ...Array(8).fill('hanukkah'), null])
 })
 
 test('where two holidays meet the shorter one wins, and every holiday gets a day every year', () => {
@@ -204,6 +204,17 @@ test('outside the terminal the text monster wears a hat too, and none on an ordi
   expect(await ui.find(text(/\/__\\o/))).toBeDefined()
   await run($, 'holidays off')
   expect(await ui.find(text(/\/__\\o/))).toBeUndefined()
+})
+
+test('on Eid the text monster has nothing on its head', async ($, on) => {
+  const { clock } = world(on, noon(2027, 3, 9))
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true } as never)
+  await clock.advance(6000)
+  const ui = await pane($, 'desktop')
+
+  expect(await ui.find(text(/\.-\.  \.-\./))).toBeDefined()
+  expect(await ui.find(text(/\(  \*/))).toBeUndefined()
 })
 
 test('left open past midnight, it dresses up', async ($, on) => {

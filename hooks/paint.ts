@@ -841,7 +841,7 @@ const motion = (s: Scene, r0: number) => {
   return m
 }
 
-// The thing an antic plays with, where it is at `p`: the firefly or butterfly, the
+// The thing an antic plays with, where it is at `p`: the butterfly, firefly or flake, the
 // falling star, the token. Null when there is none (yet, or any more).
 const prop = (s: Scene, f: Shape, p = progress(s)) => {
   const a = s.antic

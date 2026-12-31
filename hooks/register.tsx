@@ -142,8 +142,8 @@ const ASCII: Record<string, { open: string[]; closed: string[] }> = {
 `),
   },
 }
-// A special day's hat on that drawing, in its own color; for Eid, a crescent and a star.
-const TEXT_HATS: Record<Outfit, { color: number; rows: string[] }> = {
+// A special day's hat on that drawing, in its own color. Eid's clothes have none.
+const TEXT_HATS: Record<Outfit, { color: number; rows: string[] } | null> = {
   newYear: { color: 0xff4fa3, rows: ['*', '/=\\'] },
   lunarNewYear: { color: 0xd8202f, rows: ['o', '(===)'] },
   nowruz: { color: 0x4fae4a, rows: ['\\\\|//', '==='] },
@@ -151,7 +151,7 @@ const TEXT_HATS: Record<Outfit, { color: number; rows: string[] }> = {
   midAutumn: { color: 0x7cc8b4, rows: ['() ()', '|| ||'] },
   halloween: { color: 0x8a5fe0, rows: ['/\\', '_/==\\_'] },
   diwali: { color: 0xff9a1f, rows: ['o@o@o'] },
-  eid: { color: 0x1f9e78, rows: ['(  *'] },
+  eid: null,
   hanukkah: { color: 0x3560cc, rows: ['o', '(###)'] },
   christmas: { color: 0xd42a35, rows: ['__ ', '/__\\o'] },
 }
