@@ -1146,7 +1146,14 @@ const antics = (c: Canvas, s: Scene, f: Shape) => {
 
   const { x, y } = thing
 
-  if (a.kind === 'chase' && daylight(s.hour) < 0.4) {
+  const isNight = daylight(s.hour) < 0.4
+
+  if (a.kind === 'chase' && f.season !== 'summer' && (isNight || f.season === 'winter')) {
+    // No butterfly or firefly then: a big snowflake, petal or leaf.
+    const [flake] = SEASONS[f.season].falls
+
+    for (const [dx, dy] of [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]] as const) c.put(x + dx, y + dy, flake!)
+  } else if (a.kind === 'chase' && isNight) {
     const glow = 0.6 + 0.4 * Math.sin(f.t * 0.5)
 
     for (let dy = -2; dy <= 2; dy++) {
@@ -2869,12 +2876,14 @@ const wear = (c: Canvas, f: Shape, back: boolean) => {
   }
 
   const hat = dress?.hat ?? (rank >= UNLOCK.crown ? CROWN : rank >= UNLOCK.cap ? CAP : null)
-  // The big hat only where it fits above the head at rest; either stays below the top edge.
+  // The big hat only where it fits above the head at rest; either stays below the top edge,
+  // the cap with room for its propeller.
+  const above = hat === CAP ? 2 : 0
   const room = headTop({ ...f, cy: f.floor - f.feet - f.still, ry: f.still }).y
-  const rows = hat === null ? [] : hat[size === 'big' && room >= hat.big.length ? 'big' : 'small']
+  const rows = hat === null ? [] : hat[size === 'big' && room >= hat.big.length + above ? 'big' : 'small']
   const head = headTop(f)
 
-  head.y = Math.max(head.y, rows.length - 1)
+  head.y = Math.max(head.y, rows.length - 1 + above)
 
   let crest = head.y - rows.length
 
@@ -2894,7 +2903,7 @@ const wear = (c: Canvas, f: Shape, back: boolean) => {
     crest -= 1
   }
 
-  if (rank >= UNLOCK.halo) halo(c, head.x, crest - 3, Math.max(3, rx * 0.45), t)
+  if (rank >= UNLOCK.halo) halo(c, head.x, Math.max(crest - 3, 2), Math.max(3, rx * 0.45), t)
 }
 
 // The egg it hatches from, in its color with lighter spots, standing on the ground:

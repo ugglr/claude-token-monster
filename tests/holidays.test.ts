@@ -102,6 +102,31 @@ test('however full the context, a hat never runs off the top of the pane', () =>
   }
 })
 
+test('in a short pane the propeller and the halo stay on screen too', () => {
+  const crab = { monster: 'crab', width: 40, height: 28, percent: 89 }
+  const [plain, haloed] = [drawn(null, { ...crab, rank: 24 }), drawn(null, { ...crab, rank: 25 })]
+
+  // The propeller's blue blade, and the light the halo adds.
+  expect(drawn(null, { ...crab, rank: 6 })).toContain(0x5cc8ff)
+  expect(haloed.filter((color, i) => i >= 40 * 8 ? false : color !== plain[i]).length).toBeGreaterThan(12)
+})
+
+test('at night it chases a firefly in summer only', () => {
+  const chased = (season: Season) => {
+    const s = createScene({ monster: 'slime', color: 'blue' })
+
+    s.season = season
+    s.hour = 23
+    for (let i = 0; i < 40; i++) step(s, 56, 40)
+    s.antic = { kind: 'chase', at: s.tick - 30, len: 60, seed: 0.3 }
+
+    return paint(s, 56, 40)
+  }
+
+  expect(chased('summer')).toContain(0xf4ffc8)
+  for (const season of ['winter', 'spring', 'autumn'] as const) expect(chased(season)).not.toContain(0xf4ffc8)
+})
+
 test('the seasons: three months each, and each draws its own world', () => {
   expect([12, 1, 2, 3, 5, 6, 8, 9, 11].map(month => seasonOn(noon(2027, month, 15)))).toEqual([
     'winter', 'winter', 'winter', 'spring', 'spring', 'summer', 'summer', 'autumn', 'autumn',

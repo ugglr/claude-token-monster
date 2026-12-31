@@ -732,7 +732,11 @@ const antics = (c, s, f) => {
   }
   if (thing === null) return;
   const { x, y } = thing;
-  if (a.kind === "chase" && daylight(s.hour) < 0.4) {
+  const isNight = daylight(s.hour) < 0.4;
+  if (a.kind === "chase" && f.season !== "summer" && (isNight || f.season === "winter")) {
+    const [flake] = SEASONS[f.season].falls;
+    for (const [dx, dy] of [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]]) c.put(x + dx, y + dy, flake);
+  } else if (a.kind === "chase" && isNight) {
     const glow2 = 0.6 + 0.4 * Math.sin(f.t * 0.5);
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
@@ -1983,10 +1987,11 @@ const wear = (c, f, back) => {
     });
   }
   const hat = dress?.hat ?? (rank >= UNLOCK.crown ? CROWN : rank >= UNLOCK.cap ? CAP : null);
+  const above = hat === CAP ? 2 : 0;
   const room = headTop({ ...f, cy: f.floor - f.feet - f.still, ry: f.still }).y;
-  const rows = hat === null ? [] : hat[size === "big" && room >= hat.big.length ? "big" : "small"];
+  const rows = hat === null ? [] : hat[size === "big" && room >= hat.big.length + above ? "big" : "small"];
   const head = headTop(f);
-  head.y = Math.max(head.y, rows.length - 1);
+  head.y = Math.max(head.y, rows.length - 1 + above);
   let crest = head.y - rows.length;
   if (dress?.hat) {
     sprite(c, rows, head.x, head.y, dress.colors);
@@ -2000,7 +2005,7 @@ const wear = (c, f, back) => {
     propeller(c, Math.round(head.x), Math.round(crest), f, size === "big" ? 4 : 3);
     crest -= 1;
   }
-  if (rank >= UNLOCK.halo) halo(c, head.x, crest - 3, Math.max(3, rx * 0.45), t);
+  if (rank >= UNLOCK.halo) halo(c, head.x, Math.max(crest - 3, 2), Math.max(3, rx * 0.45), t);
 };
 const eggOf = (f) => {
   const e = f.egg;
