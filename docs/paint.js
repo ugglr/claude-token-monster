@@ -175,7 +175,8 @@ const createScene = (look) => ({
   cache: null,
   gagAt: -100,
   fedUpAt: -100,
-  outfit: null
+  outfit: null,
+  season: "summer"
 });
 const serve = (s, tokens, color, heats = true) => {
   if (tokens <= 0) return;
@@ -282,7 +283,8 @@ const shape = (s, width, height) => {
   const breath = 1 + Math.sin(s.breathe) * (sleeping ? 0.05 : 0.025);
   const [wide, low] = monster === "crab" ? [1.18, 0.7] : [1, 1];
   const rx0 = Math.min(width * 0.38, r0 * (0.78 + 0.5 * full) * (starving ? 0.85 : 1) * wobble * wide) * tight;
-  const ry0 = Math.min(height * 0.3, r0 * (0.82 + 0.3 * full) * low) * tight * breath;
+  const still = Math.min(height * 0.3, r0 * (0.82 + 0.3 * full) * low);
+  const ry0 = still * tight * breath;
   const move = motion(s, r0);
   const grown = t - s.rankUpAt;
   const leveling = grown >= 0 && grown < LEVEL_UP;
@@ -356,6 +358,9 @@ const shape = (s, width, height) => {
     egg: egg2,
     rank: s.rank,
     dress: s.outfit === null ? null : OUTFITS[s.outfit],
+    season: s.season,
+    // Its height at rest, not breathing: what a hat must leave room for.
+    still,
     width,
     // Red and magenta monsters wear their reds in blue and teal, so they show.
     reddish: s.look.color === "red" || s.look.color === "magenta"
@@ -980,7 +985,7 @@ const step = (s, columns, rows) => {
     });
   }
   const night = 1 - daylight(s.hour);
-  if (night > 0.6 && !s.busy && s.bits.filter((bit) => bit.kind === "firefly").length < 3 && random() < 0.02) {
+  if (night > 0.6 && s.season === "summer" && !s.busy && s.bits.filter((bit) => bit.kind === "firefly").length < 3 && random() < 0.02) {
     s.bits.push({ kind: "firefly", x: random() * width, y: f.floor - 2 - random() * 8, vx: 0, vy: 0, life: 120, max: 120, color: 14221178 });
   }
   s.bits = s.bits.slice(-160).filter((bit) => {
@@ -1089,7 +1094,27 @@ const skyAt = (hour) => {
   const k = b === a ? 0 : (h - a) / (b - a);
   return { top: mix(top0, top1, k), bottom: mix(bottom0, bottom1, k) };
 };
-const world = (c, { t, floor, hour, wave }) => {
+const SEASONS = {
+  winter: { hill: [3425386, 12900074], grass: [4872836, 15397631], falls: [WHITE, 14674687] },
+  spring: { hill: [1450810, 5937756], grass: [1780287, 6074448], falls: [16758741, 16768234] },
+  summer: { hill: [1450810, 4161370], grass: [1780287, 4165455], falls: [] },
+  autumn: { hill: [2891830, 12611628], grass: [2761784, 10123828], falls: [15235371, 14173482, 15773744] }
+};
+const weather = (c, { t, floor, season }) => {
+  const { falls } = SEASONS[season];
+  if (falls.length === 0) return;
+  const isSnow = season === "winter";
+  const count = Math.round(c.width * floor / (isSnow ? 60 : 130));
+  for (let i = 0; i < count; i++) {
+    const y = (hash(i, 51) * floor + t * (0.12 + 0.12 * hash(i, 52))) % floor;
+    const sway = Math.sin(t * 0.06 + i * 2) * (isSnow ? 1 : 2.5);
+    const x = (hash(i, 53) * c.width + t * (isSnow ? 0.03 : 0.12) + sway + c.width) % c.width;
+    c.put(x, y, falls[i % falls.length], 0.9);
+  }
+};
+const world = (c, f) => {
+  const { t, floor, hour, wave } = f;
+  const { hill, grass: lawn } = SEASONS[f.season];
   const { top, bottom } = skyAt(hour);
   const day = daylight(hour);
   const night = 1 - day;
@@ -1125,17 +1150,18 @@ const world = (c, { t, floor, hour, wave }) => {
     const far = floor - 7 - 3 * Math.sin(x * 0.13 + 1.3) - 1.5 * Math.sin(x * 0.31);
     const near = floor - 3 - 2 * Math.sin(x * 0.21 + 4);
     for (let y = Math.floor(far); y < floor; y++) c.put(x, y, mix(bottom, mix(1780287, 5930394, day), 0.55));
-    for (let y = Math.floor(near); y < floor; y++) c.put(x, y, mix(1450810, 4161370, day));
+    for (let y = Math.floor(near); y < floor; y++) c.put(x, y, mix(...hill, day));
   }
-  const grass = mix(1780287, 4165455, day);
+  const grass = mix(...lawn, day);
   for (let y = floor; y < c.height; y++) {
-    for (let x = 0; x < c.width; x++) c.px[y * c.width + x] = mix(grass, BLACK, 0.12 * (y - floor));
+    for (let x = 0; x < c.width; x++) c.px[y * c.width + x] = mix(grass, f.season === "winter" ? 7311304 : BLACK, 0.12 * (y - floor));
   }
   for (let i = 0; i < c.width; i += 5) {
     const x = i + Math.floor(hash(i, 3) * 3);
     const sway = Math.sin(wave * 1.5 + i) * 0.8;
     c.line(x, floor, x + sway, floor - 2 - hash(i, 4) * 2, mix(grass, WHITE, 0.15));
   }
+  weather(c, f);
 };
 const glow = (c, { t, cx, cy, rx, ry, floor, pressure, power }, hasLimits) => {
   if (!hasLimits || power > 0.5 && pressure < RED) return;
@@ -1806,6 +1832,68 @@ const OUTFITS = {
     },
     colors: { G: GOLD, g: 13076992, R: 14164015, L: 16738906, r: 10228772 }
   },
+  // A green coat, and a tuft of spring grass tied with a red ribbon.
+  nowruz: {
+    cloth: 2789206,
+    trim: 16766692,
+    front: null,
+    button: 14694992,
+    hat: {
+      small: [".G.G.G.", ".GgGgG.", "..GgG..", "..RRR.."],
+      big: ["..G..G..G..", ".GG.GGg.GG.", ".GgGGgGGgG.", "..GgGGgGG..", "..RRRRRRR..", "..RrRRRrR.."]
+    },
+    colors: { G: 8117338, g: 4169276, R: 14694992, r: 10230832 }
+  },
+  // Folk dress: a blue waistcoat over a white shirt, and a crown of flowers.
+  midsummer: {
+    cloth: 2772904,
+    trim: GOLD,
+    front: WHITE,
+    button: GOLD,
+    hat: {
+      small: [".W.P.W.", "WYWPYPB", "GGGGGGG"],
+      big: ["...W...P...B.", ".PWYW.PYP.BYB", "PYPWGBGPGWGBG", "GPGgGGgGGgGGG", ".GGGGGGGGGGG."]
+    },
+    colors: { W: WHITE, Y: GOLD, P: 16744118, B: 8238335, G: 5221962, g: 3111476 }
+  },
+  // A pale jade robe with the Moon Rabbit's ears.
+  midAutumn: {
+    cloth: 8177844,
+    trim: 16773304,
+    front: WHITE,
+    button: GOLD,
+    hat: {
+      small: ["WW...WW", "WP...PW", ".WP.PW.", ".WW.WW."],
+      big: [".WW.....WW.", ".WPW...WPW.", ".WPW...WPW.", "..WPW.WPW..", "..WPW.WPW..", "..WWW.WWW.."]
+    },
+    colors: { W: 16644863, P: 16755140 }
+  },
+  // Silk with gold borders, and a row of marigolds.
+  diwali: {
+    cloth: 12066680,
+    trim: GOLD,
+    front: null,
+    button: GOLD,
+    hat: {
+      small: [".O.O.O.", "OYOYOYO", "goGoGog"],
+      big: ["..O...O...O..", ".OOO.OOO.OOO.", "OOYOOOYOOOYOO", ".oOogoOogoOo.", "..oGGGoGGGo.."]
+    },
+    colors: { O: 16751135, o: 14837007, Y: GOLD_LIGHT, G: 5221962, g: 3111476 }
+  },
+  // New clothes for Eid: a cream robe, embroidered in green and gold.
+  eid: { cloth: 16051416, trim: 2072184, front: null, button: GOLD, hat: null, colors: {} },
+  // A knitted jumper and a bobble hat.
+  hanukkah: {
+    cloth: 2376860,
+    trim: 15922943,
+    front: null,
+    button: 13621486,
+    hat: {
+      small: ["...W...", "..BBB..", ".BWBWB.", "WWWWWWW"],
+      big: [".....WW....", ".....WW....", "...BBBBB...", "..BWBWBWB..", ".BBBWBWBBB.", ".WWWWWWWWW.", ".wWwWwWwWw."]
+    },
+    colors: { B: 3498188, W: 15922943, w: 12175078 }
+  },
   // A witch's hat and robe.
   halloween: {
     cloth: 5977248,
@@ -1894,19 +1982,21 @@ const wear = (c, f, back) => {
       K: mix(bow, BLACK, 0.45)
     });
   }
+  const hat = dress?.hat ?? (rank >= UNLOCK.crown ? CROWN : rank >= UNLOCK.cap ? CAP : null);
+  const room = headTop({ ...f, cy: f.floor - f.feet - f.still, ry: f.still }).y;
+  const rows = hat === null ? [] : hat[size === "big" && room >= hat.big.length ? "big" : "small"];
   const head = headTop(f);
-  let crest = head.y;
-  if (dress !== null) {
-    sprite(c, dress.hat[size], head.x, head.y, dress.colors);
-    crest -= dress.hat[size].length;
-  } else if (rank >= UNLOCK.crown) {
-    sprite(c, CROWN[size], head.x, head.y, { W: 16775400, L: GOLD_LIGHT, G: GOLD, D: 13076992, R: 16726876, B: 4037631 });
-    crest -= CROWN[size].length;
+  head.y = Math.max(head.y, rows.length - 1);
+  let crest = head.y - rows.length;
+  if (dress?.hat) {
+    sprite(c, rows, head.x, head.y, dress.colors);
+  } else if (hat === CROWN) {
+    sprite(c, rows, head.x, head.y, { W: 16775400, L: GOLD_LIGHT, G: GOLD, D: 13076992, R: 16726876, B: 4037631 });
     const glint = t % 70;
     if (glint < 6) c.add(head.x - rx * 0.4 + glint * 1.2, head.y - 1, WHITE, 0.9);
-  } else if (rank >= UNLOCK.cap) {
-    sprite(c, CAP[size], head.x, head.y, { R: 15749180, r: 12070954, Y: 16765503, y: 13146650, B: 4029439, b: 2773176, W: 16756896 });
-    crest -= CAP[size].length + 1;
+  } else if (hat === CAP) {
+    sprite(c, rows, head.x, head.y, { R: 15749180, r: 12070954, Y: 16765503, y: 13146650, B: 4029439, b: 2773176, W: 16756896 });
+    crest -= 1;
     propeller(c, Math.round(head.x), Math.round(crest), f, size === "big" ? 4 : 3);
     crest -= 1;
   }

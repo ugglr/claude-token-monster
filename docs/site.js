@@ -643,6 +643,12 @@ const STATES = {
       yield* wait(LEVEL_UP + 25)
     }
   }),
+  seasons: loopForever(function* (p) {
+    for (const season of ['winter', 'spring', 'summer', 'autumn']) {
+      p.s.season = season
+      yield* wait(60)
+    }
+  }),
   holidays: loopForever(function* (p) {
     for (const outfit of Object.keys(OUTFITS)) {
       p.s.outfit = outfit

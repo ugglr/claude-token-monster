@@ -85,9 +85,21 @@ export type Scene = {
   fedUpAt: number
   // What a special day has it wear, or null.
   outfit: Outfit | null
+  season: Season
 }
 
-export type Outfit = 'newYear' | 'lunarNewYear' | 'halloween' | 'christmas'
+export type Outfit =
+  | 'newYear'
+  | 'lunarNewYear'
+  | 'nowruz'
+  | 'midsummer'
+  | 'midAutumn'
+  | 'halloween'
+  | 'diwali'
+  | 'eid'
+  | 'hanukkah'
+  | 'christmas'
+export type Season = 'winter' | 'spring' | 'summer' | 'autumn'
 type Point = { x: number; y: number }
 type Serving = { tokens: number; color: number }
 type Mote = { x: number; y: number; px: number; py: number; color: number }
@@ -321,6 +333,7 @@ export const createScene = (look: Look): Scene => ({
   gagAt: -100,
   fedUpAt: -100,
   outfit: null,
+  season: 'summer',
 })
 
 // Tokens arriving: they heat the monster up and fly into its mouth. Typing only
@@ -496,7 +509,8 @@ const shape = (s: Scene, width: number, height: number) => {
   // The crab's shell is wide and low.
   const [wide, low] = monster === 'crab' ? [1.18, 0.7] : [1, 1]
   const rx0 = Math.min(width * 0.38, r0 * (0.78 + 0.5 * full) * (starving ? 0.85 : 1) * wobble * wide) * tight
-  const ry0 = Math.min(height * 0.3, r0 * (0.82 + 0.3 * full) * low) * tight * breath
+  const still = Math.min(height * 0.3, r0 * (0.82 + 0.3 * full) * low)
+  const ry0 = still * tight * breath
   const move = motion(s, r0)
   // A level-up jumps high and spins twice in the air: seen edge-on, it is thin.
   const grown = t - s.rankUpAt
@@ -589,6 +603,9 @@ const shape = (s: Scene, width: number, height: number) => {
     egg,
     rank: s.rank,
     dress: s.outfit === null ? null : OUTFITS[s.outfit],
+    season: s.season,
+    // Its height at rest, not breathing: what a hat must leave room for.
+    still,
     width,
     // Red and magenta monsters wear their reds in blue and teal, so they show.
     reddish: s.look.color === 'red' || s.look.color === 'magenta',
@@ -1481,7 +1498,7 @@ export const step = (s: Scene, columns: number, rows: number) => {
 
   const night = 1 - daylight(s.hour)
 
-  if (night > 0.6 && !s.busy && s.bits.filter(bit => bit.kind === 'firefly').length < 3 && random() < 0.02) {
+  if (night > 0.6 && s.season === 'summer' && !s.busy && s.bits.filter(bit => bit.kind === 'firefly').length < 3 && random() < 0.02) {
     s.bits.push({ kind: 'firefly', x: random() * width, y: f.floor - 2 - random() * 8, vx: 0, vy: 0, life: 120, max: 120, color: 0xd8ff7a })
   }
 
@@ -1632,8 +1649,37 @@ const skyAt = (hour: number) => {
   return { top: mix(top0, top1, k), bottom: mix(bottom0, bottom1, k) }
 }
 
-// The world, by the local clock: a sky, the sun or the moon, stars, clouds, hills and grass.
-const world = (c: Canvas, { t, floor, hour, wave }: Shape) => {
+// Each season's hills and grass, by night and by day, and what falls from its sky.
+const SEASONS: Record<Season, { hill: [number, number]; grass: [number, number]; falls: number[] }> = {
+  winter: { hill: [0x34446a, 0xc4d6ea], grass: [0x4a5a84, 0xeaf2ff], falls: [WHITE, 0xdfeaff] },
+  spring: { hill: [0x16233a, 0x5a9a5c], grass: [0x1b2a3f, 0x5cb050], falls: [0xffb7d5, 0xffdcea] },
+  summer: { hill: [0x16233a, 0x3f7f5a], grass: [0x1b2a3f, 0x3f8f4f], falls: [] },
+  autumn: { hill: [0x2c2036, 0xc0702c], grass: [0x2a2438, 0x9a7a34], falls: [0xe8792b, 0xd8452a, 0xf0b030] },
+}
+
+// Snow, petals or leaves on the wind, each on its own slow way down.
+const weather = (c: Canvas, { t, floor, season }: Shape) => {
+  const { falls } = SEASONS[season]
+
+  if (falls.length === 0) return
+
+  const isSnow = season === 'winter'
+  const count = Math.round((c.width * floor) / (isSnow ? 60 : 130))
+
+  for (let i = 0; i < count; i++) {
+    const y = (hash(i, 51) * floor + t * (0.12 + 0.12 * hash(i, 52))) % floor
+    const sway = Math.sin(t * 0.06 + i * 2) * (isSnow ? 1 : 2.5)
+    const x = (hash(i, 53) * c.width + t * (isSnow ? 0.03 : 0.12) + sway + c.width) % c.width
+
+    c.put(x, y, falls[i % falls.length]!, 0.9)
+  }
+}
+
+// The world, by the local clock and the season: a sky, the sun or the moon, stars, clouds,
+// hills and grass.
+const world = (c: Canvas, f: Shape) => {
+  const { t, floor, hour, wave } = f
+  const { hill, grass: lawn } = SEASONS[f.season]
   const { top, bottom } = skyAt(hour)
   const day = daylight(hour)
   const night = 1 - day
@@ -1685,13 +1731,13 @@ const world = (c: Canvas, { t, floor, hour, wave }: Shape) => {
     const near = floor - 3 - 2 * Math.sin(x * 0.21 + 4)
 
     for (let y = Math.floor(far); y < floor; y++) c.put(x, y, mix(bottom, mix(0x1b2a3f, 0x5a7d9a, day), 0.55))
-    for (let y = Math.floor(near); y < floor; y++) c.put(x, y, mix(0x16233a, 0x3f7f5a, day))
+    for (let y = Math.floor(near); y < floor; y++) c.put(x, y, mix(...hill, day))
   }
 
-  const grass = mix(0x1b2a3f, 0x3f8f4f, day)
+  const grass = mix(...lawn, day)
 
   for (let y = floor; y < c.height; y++) {
-    for (let x = 0; x < c.width; x++) c.px[y * c.width + x] = mix(grass, BLACK, 0.12 * (y - floor))
+    for (let x = 0; x < c.width; x++) c.px[y * c.width + x] = mix(grass, f.season === 'winter' ? 0x6f8fc8 : BLACK, 0.12 * (y - floor))
   }
 
   for (let i = 0; i < c.width; i += 5) {
@@ -1700,6 +1746,8 @@ const world = (c: Canvas, { t, floor, hour, wave }: Shape) => {
 
     c.line(x, floor, x + sway, floor - 2 - hash(i, 4) * 2, mix(grass, WHITE, 0.15))
   }
+
+  weather(c, f)
 }
 
 // The glow is the pantry: green with room to spare, amber, then pulsing red.
@@ -2606,13 +2654,14 @@ const CROWN = {
 }
 
 // What it wears on a special day, at any level, in place of the bow tie and the hat it
-// has earned. `front` is the shirt in the coat's V, or null for bare monster.
+// has earned; without a hat of its own the earned one stays on. `front` is the shirt in
+// the coat's V, or null for bare monster.
 export const OUTFITS: Record<Outfit, {
   cloth: number
   trim: number
   front: number | null
   button: number
-  hat: { small: readonly string[]; big: readonly string[] }
+  hat: { small: readonly string[]; big: readonly string[] } | null
   colors: Record<string, number>
 }> = {
   // A dinner jacket and a party hat.
@@ -2638,6 +2687,68 @@ export const OUTFITS: Record<Outfit, {
       big: ['......G......', '.....GGG.....', '...LLRRRrr...', '..LRRGRGRRr..', '.LRRRRGRRRRr.', '.LRRRRRRRRRr.', '.GGGGGGGGGGG.', '.gGgGgGgGgGg.'],
     },
     colors: { G: GOLD, g: 0xc78a00, R: 0xd8202f, L: 0xff6a5a, r: 0x9c1424 },
+  },
+  // A green coat, and a tuft of spring grass tied with a red ribbon.
+  nowruz: {
+    cloth: 0x2a8f56,
+    trim: 0xffd6e4,
+    front: null,
+    button: 0xe03a50,
+    hat: {
+      small: ['.G.G.G.', '.GgGgG.', '..GgG..', '..RRR..'],
+      big: ['..G..G..G..', '.GG.GGg.GG.', '.GgGGgGGgG.', '..GgGGgGG..', '..RRRRRRR..', '..RrRRRrR..'],
+    },
+    colors: { G: 0x7bdc5a, g: 0x3f9e3c, R: 0xe03a50, r: 0x9c1c30 },
+  },
+  // Folk dress: a blue waistcoat over a white shirt, and a crown of flowers.
+  midsummer: {
+    cloth: 0x2a4fa8,
+    trim: GOLD,
+    front: WHITE,
+    button: GOLD,
+    hat: {
+      small: ['.W.P.W.', 'WYWPYPB', 'GGGGGGG'],
+      big: ['...W...P...B.', '.PWYW.PYP.BYB', 'PYPWGBGPGWGBG', 'GPGgGGgGGgGGG', '.GGGGGGGGGGG.'],
+    },
+    colors: { W: WHITE, Y: GOLD, P: 0xff7eb6, B: 0x7db4ff, G: 0x4fae4a, g: 0x2f7a34 },
+  },
+  // A pale jade robe with the Moon Rabbit's ears.
+  midAutumn: {
+    cloth: 0x7cc8b4,
+    trim: 0xfff0b8,
+    front: WHITE,
+    button: GOLD,
+    hat: {
+      small: ['WW...WW', 'WP...PW', '.WP.PW.', '.WW.WW.'],
+      big: ['.WW.....WW.', '.WPW...WPW.', '.WPW...WPW.', '..WPW.WPW..', '..WPW.WPW..', '..WWW.WWW..'],
+    },
+    colors: { W: 0xfdfaff, P: 0xffa9c4 },
+  },
+  // Silk with gold borders, and a row of marigolds.
+  diwali: {
+    cloth: 0xb81f78,
+    trim: GOLD,
+    front: null,
+    button: GOLD,
+    hat: {
+      small: ['.O.O.O.', 'OYOYOYO', 'goGoGog'],
+      big: ['..O...O...O..', '.OOO.OOO.OOO.', 'OOYOOOYOOOYOO', '.oOogoOogoOo.', '..oGGGoGGGo..'],
+    },
+    colors: { O: 0xff9a1f, o: 0xe2650f, Y: GOLD_LIGHT, G: 0x4fae4a, g: 0x2f7a34 },
+  },
+  // New clothes for Eid: a cream robe, embroidered in green and gold.
+  eid: { cloth: 0xf4ecd8, trim: 0x1f9e78, front: null, button: GOLD, hat: null, colors: {} },
+  // A knitted jumper and a bobble hat.
+  hanukkah: {
+    cloth: 0x24449c,
+    trim: 0xf2f6ff,
+    front: null,
+    button: 0xcfd8ee,
+    hat: {
+      small: ['...W...', '..BBB..', '.BWBWB.', 'WWWWWWW'],
+      big: ['.....WW....', '.....WW....', '...BBBBB...', '..BWBWBWB..', '.BBBWBWBBB.', '.WWWWWWWWW.', '.wWwWwWwWw.'],
+    },
+    colors: { B: 0x3560cc, W: 0xf2f6ff, w: 0xb9c6e6 },
   },
   // A witch's hat and robe.
   halloween: {
@@ -2735,7 +2846,7 @@ const halo = (c: Canvas, x: number, y: number, rx: number, t: number) => {
   }
 }
 
-// Everything it has earned, drawn before the face so the eyes and mouth stay on top.
+// What it wears, earned or for the day, drawn before the face so the eyes and mouth stay on top.
 // `back` is the cape, behind the body; the rest go on after the body and the hair.
 const wear = (c: Canvas, f: Shape, back: boolean) => {
   const { rank, rx, ry, cx, cy, t, monster, dress } = f
@@ -2757,23 +2868,28 @@ const wear = (c: Canvas, f: Shape, back: boolean) => {
     })
   }
 
+  const hat = dress?.hat ?? (rank >= UNLOCK.crown ? CROWN : rank >= UNLOCK.cap ? CAP : null)
+  // The big hat only where it fits above the head at rest; either stays below the top edge.
+  const room = headTop({ ...f, cy: f.floor - f.feet - f.still, ry: f.still }).y
+  const rows = hat === null ? [] : hat[size === 'big' && room >= hat.big.length ? 'big' : 'small']
   const head = headTop(f)
-  let crest = head.y
 
-  if (dress !== null) {
-    sprite(c, dress.hat[size], head.x, head.y, dress.colors)
-    crest -= dress.hat[size].length
-  } else if (rank >= UNLOCK.crown) {
-    sprite(c, CROWN[size], head.x, head.y, { W: 0xfff8e8, L: GOLD_LIGHT, G: GOLD, D: 0xc78a00, R: 0xff3b5c, B: 0x3d9bff })
-    crest -= CROWN[size].length
+  head.y = Math.max(head.y, rows.length - 1)
+
+  let crest = head.y - rows.length
+
+  if (dress?.hat) {
+    sprite(c, rows, head.x, head.y, dress.colors)
+  } else if (hat === CROWN) {
+    sprite(c, rows, head.x, head.y, { W: 0xfff8e8, L: GOLD_LIGHT, G: GOLD, D: 0xc78a00, R: 0xff3b5c, B: 0x3d9bff })
 
     // Now and then a glint runs across the band.
     const glint = t % 70
 
     if (glint < 6) c.add(head.x - rx * 0.4 + glint * 1.2, head.y - 1, WHITE, 0.9)
-  } else if (rank >= UNLOCK.cap) {
-    sprite(c, CAP[size], head.x, head.y, { R: 0xf0503c, r: 0xb8302a, Y: 0xffd23f, y: 0xc89a1a, B: 0x3d7bff, b: 0x2a50b8, W: 0xffb0a0 })
-    crest -= CAP[size].length + 1
+  } else if (hat === CAP) {
+    sprite(c, rows, head.x, head.y, { R: 0xf0503c, r: 0xb8302a, Y: 0xffd23f, y: 0xc89a1a, B: 0x3d7bff, b: 0x2a50b8, W: 0xffb0a0 })
+    crest -= 1
     propeller(c, Math.round(head.x), Math.round(crest), f, size === 'big' ? 4 : 3)
     crest -= 1
   }

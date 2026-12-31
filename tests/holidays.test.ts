@@ -1,20 +1,23 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
-import { outfitOn } from '../hooks/holidays'
-import { createScene, paint, step } from '../hooks/paint'
-import type { Outfit } from '../hooks/paint'
-import { pane, run } from './harness'
+import { outfitOn, seasonOn } from '../hooks/holidays'
+import { createScene, OUTFITS as WARDROBES, paint, step } from '../hooks/paint'
+import type { Outfit, Season } from '../hooks/paint'
+import { pane, run, text } from './harness'
 
-const OUTFITS: Outfit[] = ['newYear', 'lunarNewYear', 'halloween', 'christmas']
+const OUTFITS = Object.keys(WARDROBES) as Outfit[]
+const MONSTERS = ['cookie', 'slime', 'ghost', 'gremlin', 'crab']
 
 // Noon on a local day.
 const noon = (year: number, month: number, day: number) => new Date(year, month - 1, day, 12)
 
-const drawn = (outfit: Outfit | null, { monster = 'slime', rank = 1, width = 56, height = 40 } = {}) => {
+const drawn = (outfit: Outfit | null, { monster = 'slime', rank = 1, width = 56, height = 40, percent = 0, season = 'summer' as Season } = {}) => {
   const s = createScene({ monster, color: 'blue' })
 
   s.rank = rank
   s.outfit = outfit
+  s.season = season
+  s.belly = { percent, tokens: 0, window: 200_000, ate: 0, fedAt: 0, burpAt: null, known: true, compactAt: null, fill: percent }
   for (let i = 0; i < 40; i++) step(s, width, height)
   s.hour = 12
 
@@ -26,21 +29,22 @@ test('each special day has its clothes, by the local date, and an ordinary day h
   expect(outfitOn(noon(2027, 1, 1))).toBe('newYear')
   expect(outfitOn(noon(2027, 1, 2))).toBeNull()
   expect(outfitOn(noon(2027, 10, 31))).toBe('halloween')
-  expect(outfitOn(noon(2027, 12, 23))).toBeNull()
+  expect(outfitOn(noon(2028, 12, 23))).toBeNull()
   expect(outfitOn(new Date(2027, 11, 24, 0, 0))).toBe('christmas')
   expect(outfitOn(new Date(2027, 11, 26, 23, 59))).toBe('christmas')
-  expect(outfitOn(noon(2027, 12, 27))).toBeNull()
+  expect(outfitOn(noon(2028, 12, 27))).toBeNull()
 })
 
 test('Lunar New Year runs from its eve to the third day, on the official dates', () => {
   // 2027 and 2030 are the years a computed Chinese calendar can get wrong.
-  for (const [year, month, day] of [[2027, 2, 6], [2028, 1, 26], [2030, 2, 3], [2040, 2, 12]] as const) {
+  for (const [year, month, day] of [[2027, 2, 6], [2028, 1, 26], [2033, 1, 31], [2040, 2, 12]] as const) {
     expect([-2, -1, 0, 2, 3].map(days => outfitOn(noon(year, month, day + days)))).toEqual([null, 'lunarNewYear', 'lunarNewYear', 'lunarNewYear', null])
   }
+  expect([1, 2, 3].map(day => outfitOn(noon(2030, 2, day)))).toEqual([null, 'lunarNewYear', 'lunarNewYear'])
 })
 
 test('every monster can wear every outfit, from level 1 and at every pane size', () => {
-  for (const monster of ['cookie', 'slime', 'ghost', 'gremlin', 'crab']) {
+  for (const monster of MONSTERS) {
     for (const [width, height] of [[16, 12], [40, 40], [64, 44]] as const) {
       const bare = drawn(null, { monster, width, height })
 
@@ -53,11 +57,61 @@ test('every monster can wear every outfit, from level 1 and at every pane size',
   }
 })
 
-test("a holiday's hat takes the crown's place for the day", () => {
+test('the days that move, and the days either side', () => {
+  const run = (year: number, month: number, day: number, days: number) =>
+    Array.from({ length: days }, (_, i) => outfitOn(noon(year, month, day + i)))
+
+  expect(run(2027, 9, 14, 3)).toEqual([null, 'midAutumn', null])
+  expect(run(2027, 6, 24, 4)).toEqual([null, 'midsummer', 'midsummer', null])
+  expect(run(2027, 10, 27, 5)).toEqual([null, 'diwali', 'diwali', null, 'halloween'])
+  expect(run(2028, 3, 19, 4)).toEqual([null, 'nowruz', 'nowruz', null])
+  expect(run(2027, 3, 8, 5)).toEqual([null, 'eid', 'eid', 'eid', null])
+  expect(run(2028, 12, 11, 10)).toEqual([null, ...Array(8).fill('hanukkah'), null])
+})
+
+test('where two holidays meet the shorter one wins, and every holiday gets a day every year', () => {
+  // Hanukkah 2027 spans Christmas and New Year.
+  expect([24, 26, 27, 30, 31].map(day => outfitOn(noon(2027, 12, day)))).toEqual(['christmas', 'christmas', 'hanukkah', 'hanukkah', 'newYear'])
+  // Eid 2029 begins on the second day of Lunar New Year.
+  expect([13, 14, 16].map(day => outfitOn(noon(2029, 2, day)))).toEqual(['lunarNewYear', 'eid', 'eid'])
+
+  for (let year = 2027; year <= 2040; year++) {
+    const worn = new Set(Array.from({ length: 366 }, (_, i) => outfitOn(noon(year, 1, 1 + i))))
+
+    expect(OUTFITS.filter(outfit => !worn.has(outfit))).toEqual([])
+  }
+})
+
+test("a holiday's hat takes the crown's place for the day; clothes without a hat leave it on", () => {
   const points = (outfit: Outfit | null) => drawn(outfit, { rank: 10 }).filter(color => color === 0xfff8e8).length
 
   expect(points(null)).toBe(3)
-  for (const outfit of OUTFITS) expect(points(outfit)).toBe(0)
+  for (const outfit of OUTFITS) expect(points(outfit)).toBe(WARDROBES[outfit].hat === null ? 3 : 0)
+})
+
+test('however full the context, a hat never runs off the top of the pane', () => {
+  // The crown's three white points are its top row.
+  for (const monster of MONSTERS) {
+    for (const [width, height] of [[46, 44], [56, 40], [64, 44]] as const) {
+      for (const percent of [0, 50, 75, 89]) {
+        const top = drawn(null, { monster, width, height, percent, rank: 10 })
+
+        expect([monster, width, percent, top.filter(color => color === 0xfff8e8).length]).toEqual([monster, width, percent, 3])
+      }
+    }
+  }
+})
+
+test('the seasons: three months each, and each draws its own world', () => {
+  expect([12, 1, 2, 3, 5, 6, 8, 9, 11].map(month => seasonOn(noon(2027, month, 15)))).toEqual([
+    'winter', 'winter', 'winter', 'spring', 'spring', 'summer', 'summer', 'autumn', 'autumn',
+  ])
+
+  const ground = (season: Season) => drawn(null, { season }).at(-1)!
+  const isWhite = (color: number) => [16, 8, 0].every(shift => ((color >> shift) & 255) > 180)
+
+  expect(isWhite(ground('winter'))).toBe(true)
+  expect(new Set((['winter', 'spring', 'summer', 'autumn'] as const).map(ground)).size).toBe(4)
 })
 
 // The world on `now`: what is saved, and every frame the pane is sent.
@@ -113,6 +167,18 @@ test('a choice of off saved earlier holds in a new session', async ($, on) => {
   await clock.advance(6000)
   expect(frames.length).toBeGreaterThan(0)
   expect(isFurry(frames.at(-1))).toBe(false)
+})
+
+test('outside the terminal the text monster wears a hat too, and none on an ordinary day', async ($, on) => {
+  const { clock } = world(on, noon(2027, 12, 25))
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true } as never)
+  await clock.advance(6000)
+  const ui = await pane($, 'desktop')
+
+  expect(await ui.find(text(/\/__\\o/))).toBeDefined()
+  await run($, 'holidays off')
+  expect(await ui.find(text(/\/__\\o/))).toBeUndefined()
 })
 
 test('left open past midnight, it dresses up', async ($, on) => {

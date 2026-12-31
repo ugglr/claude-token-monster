@@ -6,7 +6,7 @@ import * as calls from './calls'
 import type { Call } from './calls'
 import { OLD_DIET, label, registerDiet } from './diet'
 import { PANE, PANE_OPEN, isDietWord, isSoundWord, kilo, tokens } from './format'
-import { outfitOn } from './holidays'
+import { outfitOn, seasonOn } from './holidays'
 import { levelOf, xpFor } from './grow'
 import {
   AMBER,
@@ -44,7 +44,7 @@ import {
   typed,
   wait,
 } from './paint'
-import type { Fuss, Scene } from './paint'
+import type { Fuss, Outfit, Scene } from './paint'
 import { registerSound } from './sound'
 
 const FPS = 10
@@ -142,6 +142,27 @@ const ASCII: Record<string, { open: string[]; closed: string[] }> = {
 `),
   },
 }
+// A special day's hat on that drawing, in its own color; for Eid, a crescent and a star.
+const TEXT_HATS: Record<Outfit, { color: number; rows: string[] }> = {
+  newYear: { color: 0xff4fa3, rows: ['*', '/=\\'] },
+  lunarNewYear: { color: 0xd8202f, rows: ['o', '(===)'] },
+  nowruz: { color: 0x4fae4a, rows: ['\\\\|//', '==='] },
+  midsummer: { color: 0xff7eb6, rows: ['*@*@*'] },
+  midAutumn: { color: 0x7cc8b4, rows: ['() ()', '|| ||'] },
+  halloween: { color: 0x8a5fe0, rows: ['/\\', '_/==\\_'] },
+  diwali: { color: 0xff9a1f, rows: ['o@o@o'] },
+  eid: { color: 0x1f9e78, rows: ['(  *'] },
+  hanukkah: { color: 0x3560cc, rows: ['o', '(###)'] },
+  christmas: { color: 0xd42a35, rows: ['__ ', '/__\\o'] },
+}
+
+// A hat's rows, each centered over the head: the middle of the drawing's first line.
+const worn = (rows: string[], first: string) => {
+  const middle = first.search(/\S/) + first.trim().length / 2
+
+  return rows.map(row => ' '.repeat(Math.max(0, Math.round(middle - row.length / 2))) + row)
+}
+
 const NAMES = Object.keys(ASCII)
 const COLORS = Object.keys(PALETTE)
 const WINDOWS: Record<string, string> = { five_hour: 'session', seven_day: 'weekly', spend_limit: 'spend' }
@@ -242,13 +263,14 @@ const larder = (limits: readonly Limit[]) => {
 // Whether it dresses up on special days: yes, until `/token-monster holidays off`.
 let isFestive = true
 
-// The time, kept for the readout, the local hour, which sets the sky, and the day's clothes.
+// The time, kept for the readout, the local hour and season, which set the scenery, and the day's clothes.
 const clocked = async ($: EngineInterface) => {
   const at = await $.clock.now()
   const when = new Date(at)
 
   scene.hour = when.getHours() + when.getMinutes() / 60
   scene.outfit = isFestive ? outfitOn(when) : null
+  scene.season = seasonOn(when)
   scene.at = await update($, now, () => at)
 
   return at
@@ -1065,9 +1087,11 @@ export const register: Register = on => {
       sprite = <Raster key="sprite" columns={across} rows={rows} cells={encode(paint(scene, across, rows * 2), across, rows, is256)} />
     } else {
       const drawing = ASCII[monster] ?? ASCII.cookie!
+      const hat = scene.outfit === null ? null : TEXT_HATS[scene.outfit]
 
       sprite = (
-        <Box flexDirection="column">
+        <Box mono flexDirection="column">
+          {hat !== null && worn(hat.rows, drawing.open[0]!).map(line => <Text color={hex(hat.color)}>{line}</Text>)}
           {(activity === '' ? drawing.closed : drawing.open).map(line => (
             <Text color={tint}>{line.replaceAll('E', eye)}</Text>
           ))}

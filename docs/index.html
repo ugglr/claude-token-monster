@@ -93,10 +93,11 @@
           <button type="button" class="row" data-state="frenzy" aria-pressed="false"><span class="see">Frenzy</span><span class="means">The token rate pegged while subagents run. Tokens pour in from every edge, the picture shakes and splits into red and blue, and its body cycles through every color. It calms down as the rate drops.</span></button>
           <button type="button" class="row" data-state="antics" aria-pressed="false"><span class="see">Little antics</span><span class="means">Nothing is happening. Every 15 to 45 seconds it does something small: stretches, scratches, shrugs, chases a butterfly, juggles a token. It stops the moment anything happens.</span></button>
           <button type="button" class="row" data-state="sleep" aria-pressed="false"><span class="see">A yawn, then sleep</span><span class="means">Nothing has happened for three minutes and it is well fed. It wakes when you start typing.</span></button>
-          <button type="button" class="row" data-state="sky" aria-pressed="false"><span class="see">The sky</span><span class="means">Your local time: dawn, day with drifting clouds, dusk, and night with the moon, stars, the odd shooting star and fireflies.</span></button>
+          <button type="button" class="row" data-state="sky" aria-pressed="false"><span class="see">The sky</span><span class="means">Your local time: dawn, day with drifting clouds, dusk, and night with the moon, stars, the odd shooting star and, in summer, fireflies.</span></button>
+          <button type="button" class="row" data-state="seasons" aria-pressed="false"><span class="see">The seasons</span><span class="means">Snow from December to February, blossom from March to May, green summers, and falling leaves from September to November.</span></button>
           <button type="button" class="row" data-state="pet" aria-pressed="false"><span class="see">Hearts</span><span class="means">You pressed <kbd>p</kbd> to pet it. It blushes and wiggles, and a few pets in a row make it spin. Asleep, it smiles without waking; starving, it gives you a pleading look.</span></button>
           <button type="button" class="row" data-state="levels" aria-pressed="false"><span class="see">Its level, and what it wears</span><span class="means">Every token it eats counts toward its level, across sessions. It keeps what it earns: a bow tie at level 3, a propeller cap at 6, a crown at 10, a cape at 15 and a halo at 25.</span></button>
-          <button type="button" class="row" data-state="holidays" aria-pressed="false"><span class="see">Holiday clothes</span><span class="means">A special day, by your own local date: New Year, Lunar New Year, Halloween or Christmas. It dresses up at any level. <code>/token-monster holidays off</code> turns this off.</span></button>
+          <button type="button" class="row" data-state="holidays" aria-pressed="false"><span class="see">Holiday clothes</span><span class="means">A special day, by your own local date: New Year, Lunar New Year, Nowruz, Midsummer, Mid-Autumn, Halloween, Diwali, Eid, Hanukkah or Christmas. It dresses up at any level; where two meet, the shorter one wins. <code>/token-monster holidays off</code> turns this off.</span></button>
           <button type="button" class="row" data-state="egg" aria-pressed="false"><span class="see">An egg</span><span class="means">A new session. The egg wobbles, cracks and bursts, and the monster pops out cheering.</span></button>
         </div>
       </div>
@@ -190,7 +191,7 @@ claude plugin update token-monster@token-monster</code></pre>
 /token-monster diet
 /token-monster sound on</code></pre>
         <p>Sound is one soft two-note chime, played once when Claude starts waiting on you, and never while you type. It plays on macOS only.</p>
-        <p>The desktop app and IDEs show an ASCII version of the monster with the same readout. When the pane cannot show, a one-line version sits above the prompt, like the one at the bottom of this page.</p>
+        <p>The desktop app and IDEs show an ASCII version of the monster with the same readout, and a hat on special days. When the pane cannot show, a one-line version sits above the prompt, like the one at the bottom of this page.</p>
 
         <h3>Requirements</h3>
         <ul class="dash">
