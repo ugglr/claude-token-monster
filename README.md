@@ -60,7 +60,7 @@ Mods are not sandboxed, so read the code before you install any mod. This one re
 - when a permission dialog or a question opens for you, with the tool and its label
 - the conversation's tool results when you open the diet, and the conversation on a diet `/compact`
 
-It stores your monster and color, the tokens it has eaten, whether sound is on, and whether you've seen the sound tip. Sound is off by default: one soft chime when Claude starts waiting on you, played through `afplay` on macOS. No network calls.
+It stores your monster and color, the tokens it has eaten, whether sound is on, whether it wears holiday clothes, and whether you've seen the sound tip. Sound is off by default: one soft chime when Claude starts waiting on you, played through `afplay` on macOS. No network calls.
 
 ## Notes
 
