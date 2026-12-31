@@ -423,7 +423,9 @@ const chilled = async ($: EngineInterface, reported: SessionPromptCache | undefi
 
   scene.cache = expiresAt === undefined || recacheTokens === undefined ? null : { expiresAt, tokens: recacheTokens }
 
-  const left = (scene.cache?.expiresAt ?? 0) - (await clocked($))
+  const at = await clocked($)
+  // Read after the wait: a later reading may have replaced this one.
+  const left = (scene.cache?.expiresAt ?? 0) - at
 
   chill?.cancel()
   // Requests move the expiry, so the timer reads it again when it fires.
@@ -681,9 +683,10 @@ export const register: Register = on => {
   })
 
   on('session.measure', async ($, e, next) => {
+    // First, before anything waits: a /clear meanwhile must not find this reading land after it.
+    if (e.changed.includes('promptCache')) await chilled($, e.promptCache)
     if (e.changed.includes('context')) await feed($, e.context)
     if (e.changed.includes('rateLimits')) await stock($, e.rateLimits)
-    if (e.changed.includes('promptCache')) await chilled($, e.promptCache)
 
     return next(e)
   })
@@ -739,10 +742,9 @@ export const register: Register = on => {
     }
   })
 
-  // turn.start carries no agent id: a turn starting while the main one runs is a
-  // subagent's, and must not reset the main turn's combo.
+  // Subagents' turns start here too, carrying their agentId: only the main one's is a meal.
   on('turn.start', async ($, e, next) => {
-    if (!scene.busy) {
+    if (e.agentId === undefined) {
       startTurn(scene)
       await update($, combo, () => 0)
       await act($, 'thinking...')

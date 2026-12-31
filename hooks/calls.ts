@@ -19,7 +19,7 @@ const identity = ({ tool, input }: Call) => {
   const { tool_use_id, agentId, consent, ...args } = input
   let h = 5381
 
-  for (const char of `${tool} ${JSON.stringify(args)}`) h = (Math.imul(h, 33) ^ char.charCodeAt(0)) >>> 0
+  for (const char of `${tool} ${JSON.stringify(args)}`) h = (Math.imul(h, 33) ^ char.codePointAt(0)!) >>> 0
 
   return h.toString(36)
 }

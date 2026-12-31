@@ -501,7 +501,7 @@ test('a subagent starting mid-turn keeps the main turn combo', async ($, on) => 
     await call($, { tool: 'Read', file_path: `f${i}.ts` })
     await clock.advance(1000)
   }
-  await $.turn.start({ text: 'help', turnId: 'sub' })
+  await $.turn.start({ text: 'help', turnId: 'sub', agentId: 'a1' })
   expect(await ui.find(text(/on fire x3/))).toBeDefined()
 })
 

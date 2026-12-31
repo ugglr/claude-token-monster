@@ -12,12 +12,20 @@ let found = false
 // The prompt cache as the engine reports it just now.
 let promptCache: { isWarm: boolean; ttl: '5m' | '1h'; expiresAt?: number; recacheTokens?: number } | undefined
 
+// Holds back what $.session.usage() answers until it resolves.
+let usageGate: Promise<void> | undefined
+
 const engine = (on: On) => {
   promptCache = undefined
+  usageGate = undefined
   on('classic.PermissionRequest', () => ({}))
   on('classic.SessionStart', () => ({}))
   on('session.measure', (_, e) => ({ changed: e.changed }))
-  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: [], promptCache } }) as never)
+  on('session.usage', async () => {
+    await usageGate
+
+    return { value: { startedAt: 0, context: { window: 200_000 }, rateLimits: [], promptCache } } as never
+  })
   on('ui.blit', () => ({ value: {} }))
   on('agent.list', () => ({ value: [] }) as never)
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
@@ -279,6 +287,33 @@ test('/clear and /compact leave nothing cached to go cold', async ($, on) => {
   expect(await ui.find(text(/cold cache/))).toBeUndefined()
 })
 
+test('a reading that was under way when /clear came does not bring the old cache back', async ($, on) => {
+  const clock = engine(on)
+  const ui = await pane($, 'desktop')
+  let go = () => {}
+
+  usageGate = new Promise<void>(resolve => (go = resolve))
+  const reading = cached($)
+
+  await $.classic.SessionStart({ source: 'clear' } as never)
+  go()
+  await reading
+  await clock.advance(6 * MINUTE)
+  expect(await ui.find(text(/cold cache/))).toBeUndefined()
+})
+
+test('a background agent working while Claude is idle does not leave it thinking', async ($, on) => {
+  const clock = engine(on)
+  const ui = await pane($, 'desktop')
+
+  await cached($)
+  await $.turn.start({ text: 'dig', turnId: 'a1-turn', agentId: 'a1' })
+  expect(await ui.find(text(/thinking/))).toBeUndefined()
+  await $.turn.complete({ ...done, turnId: 'a1-turn', agentId: 'a1' })
+  await clock.advance(6 * MINUTE)
+  expect(await ui.find(text(/cold cache/))).toBeDefined()
+})
+
 test('cold, a frosted bowl of leftovers sits beside it, at every size; busy, it is gone', () => {
   for (const [width, height] of [[16, 12], [46, 40], [64, 44]] as const) {
     const s = createScene({ monster: 'crab', color: 'amber' })
@@ -431,6 +466,8 @@ test('a failure is the same call by tool and arguments, not by label', async ($,
 
   await call($, { tool: 'Bash', file_path: 'missing.ts', description: 'build', command: 'npm run a' })
   await call($, { tool: 'Bash', file_path: 'missing.ts', description: 'build', command: 'npm run b' })
+  await call($, { tool: 'Bash', file_path: 'missing.ts', command: 'cat 😀' })
+  await call($, { tool: 'Bash', file_path: 'missing.ts', command: 'cat 😁' })
   expect(await ui.find(text(/failed again/))).toBeUndefined()
 })
 
